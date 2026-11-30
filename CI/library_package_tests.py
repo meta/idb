@@ -118,9 +118,12 @@ class LibraryPackageTest(unittest.TestCase):
         self._assemble()
         swifty, cish = self.xcodebuild.commands[:2]
         self.assertNotIn("-headers", swifty)
+        self.assertIn("-headers", cish)
+        headers = self.output / "Cish.xcframework/macos-arm64/Headers"
+        self.assertEqual(sorted(path.name for path in headers.iterdir()), ["Cish"])
+        self.assertTrue((headers / "Cish").is_dir())
         self.assertEqual(
-            cish[cish.index("-headers") + 1],
-            str(self.root / "Source" / "Cish" / "include"),
+            (headers / "Cish/module.modulemap").read_text(), "module Cish {}"
         )
         self.assertTrue(
             (

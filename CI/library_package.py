@@ -13,6 +13,7 @@ The package holds everything a consumer of idb's libraries needs, as
     <output>/
       <Library>.xcframework   the static archive, with its Swift module (and
                               module interface) or, for a C library, its headers
+                              in a directory of the library's name
       PrivateHeaders/         the vendored private frameworks' module maps, and
                               the TBD stubs the linker flags name
       Resources/              the guest bridges and shims the libraries run
@@ -77,13 +78,25 @@ def _find_product(products: Path, name: str) -> Path:
     raise PackageError(f"{name} was not built; run './build.sh build libraries' first")
 
 
-def _xcframework(name: str, products: Path, output: Path, run: Runner) -> Path:
-    """One library's XCFramework: its archive, then its module or headers in the slice."""
+def _xcframework(
+    name: str, products: Path, output: Path, scratch: Path, run: Runner
+) -> Path:
+    """One library's XCFramework: its archive, then its module or headers in the slice.
+
+    A C library's headers and module map go in a directory of the library's name in
+    the slice's `Headers/`. SwiftPM and Xcode copy the `Headers/` of every binary
+    target a product links into one shared `include/`, so two libraries with a
+    `module.modulemap` at the top of `Headers/` would both produce
+    `include/module.modulemap`. Clang finds a module's map in a directory named after
+    the module, so imports are unchanged.
+    """
     archive = _find_product(products, f"lib{name}.a")
     xcframework = output / f"{name}.xcframework"
     command = ["xcodebuild", "-create-xcframework", "-library", str(archive)]
-    headers = SOURCE_ROOT / name / "include"
-    if headers.is_dir():
+    source_headers = SOURCE_ROOT / name / "include"
+    if source_headers.is_dir():
+        headers = scratch / name / "include"
+        shutil.copytree(source_headers, headers / name)
         command += ["-headers", str(headers)]
     run(command + ["-output", str(xcframework)])
     module = archive.parent / f"{name}.swiftmodule"
@@ -406,8 +419,12 @@ def assemble(
     if output.exists():
         shutil.rmtree(output)
     output.mkdir(parents=True)
+    scratch = build_directory / "LibraryPackageScratch"
+    if scratch.exists():
+        shutil.rmtree(scratch)
+    scratch.mkdir(parents=True)
     for name in libraries:
-        _xcframework(name, products, output, run)
+        _xcframework(name, products, output, scratch / "Headers", run)
     shutil.copytree(SOURCE_ROOT / "PrivateHeaders", output / "PrivateHeaders")
     resources = output / "Resources"
     resources.mkdir()
@@ -420,10 +437,7 @@ def assemble(
         else:
             shutil.copy2(product, resources / name)
     shutil.copy2(MANIFEST, output / "manifest.json")
-    scratch = build_directory / "LibraryPackageScratch"
-    if scratch.exists():
-        shutil.rmtree(scratch)
-    (scratch / PRIVATE_HEADERS_TARGET).mkdir(parents=True)
+    (scratch / PRIVATE_HEADERS_TARGET).mkdir()
     _private_headers_xcframework(output, scratch / PRIVATE_HEADERS_TARGET, run)
     for stub in _all_stub_frameworks(libraries):
         (scratch / stub).mkdir()
