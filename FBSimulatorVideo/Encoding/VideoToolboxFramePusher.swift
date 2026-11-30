@@ -45,7 +45,7 @@ extension VideoToolboxFramePusherError: LocalizedError {
   }
 }
 
-/// Encodes frames via a VTCompressionSession (BGRA→NV12 via `PixelBufferConverter`) and hands each
+/// Encodes frames via a VTCompressionSession (BGRA→YCbCr via `PixelBufferConverter`) and hands each
 /// encoded sample to an `EncodedSampleConsumer` — a transport writer, a JPEG framer or a file
 /// writer. Outcomes are accounted for by `EncoderStatsRecorder`.
 ///
@@ -66,7 +66,7 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
   let logger: any ControlCoreLogger
 
   var compressionSession: VTCompressionSession?
-  /// BGRA→NV12 at the encoded output size; nil until `setup`.
+  /// BGRA→YCbCr, in the encoder's input format at the encoded output size; nil until `setup`.
   private var converter: PixelBufferConverter?
   let statsRecorder: EncoderStatsRecorder
 
@@ -109,7 +109,7 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
 
     let sourceWidth = source.width
     let sourceHeight = source.height
-    // The composited frame includes the edge insets, so the NV12 pool and compression session must
+    // The composited frame includes the edge insets, so the converter's pool and compression session must
     // accommodate the full output size — the same `VideoOutputDimensions` the composited pool uses.
     let dimensions = VideoOutputDimensions.calculate(
       sourceWidth: sourceWidth, sourceHeight: sourceHeight,
@@ -118,22 +118,34 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
       logger.info().log("Applying \(scaleFactor) scale from w=\(sourceWidth)/h=\(sourceHeight) to output w=\(dimensions.width)/h=\(dimensions.height)")
     }
 
-    let pipeline = try makePipeline(dimensions: dimensions, encoderSpecification: encoderSpecification)
+    let pipeline: (converter: PixelBufferConverter, session: VTCompressionSession)
+    switch settings.encodedChroma {
+    case .subsampled:
+      pipeline = try makePipeline(dimensions: dimensions, chroma: .subsampled, encoderSpecification: encoderSpecification)
+    case .full:
+      // Not every hardware encoder has the 4:4:4 profile; one without it still streams, in 4:2:0.
+      do {
+        pipeline = try makePipeline(dimensions: dimensions, chroma: .full, encoderSpecification: encoderSpecification)
+      } catch {
+        logger.log("This encoder cannot encode 4:4:4 (\(error.localizedDescription)); encoding 4:2:0 instead")
+        pipeline = try makePipeline(dimensions: dimensions, chroma: .subsampled, encoderSpecification: encoderSpecification)
+      }
+    }
     self.converter = pipeline.converter
     self.compressionSession = pipeline.session
   }
 
-  /// The converter and the compression session, set up and ready to encode. Whatever was made before a step
-  /// failed is released again.
+  /// The converter and the compression session for one chroma, set up and ready to encode. Whatever was made
+  /// before a step failed is released again.
   private func makePipeline(
-    dimensions: VideoOutputDimensions, encoderSpecification: [String: Any]
+    dimensions: VideoOutputDimensions, chroma: VideoStreamChroma, encoderSpecification: [String: Any]
   ) throws -> (converter: PixelBufferConverter, session: VTCompressionSession) {
     let destinationWidth = dimensions.width
     let destinationHeight = dimensions.height
     let converter = try PixelBufferConverter(
-      outputWidth: destinationWidth, outputHeight: destinationHeight, pixelFormat: PixelBufferConverter.encoderPixelFormat,
+      outputWidth: destinationWidth, outputHeight: destinationHeight, pixelFormat: VideoToolboxEncoderSettings.encoderPixelFormat(for: chroma),
       destinationColor: settings.colorDescription)
-    logger.info().log("Created BGRA→NV12 conversion pipeline at w=\(destinationWidth)/h=\(destinationHeight) (GPU via VTPixelTransferSession)")
+    logger.info().log("Created BGRA→YCbCr \(chroma.rawValue) conversion pipeline at w=\(destinationWidth)/h=\(destinationHeight) (GPU via VTPixelTransferSession)")
 
     // No create-time output callback: each frame is encoded with the block-based
     // `VTCompressionSessionEncodeFrame(...outputHandler:)` overload (see `writeEncodedFrame`),
@@ -167,7 +179,7 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
       throw VideoToolboxFramePusherError.compressionSessionNil
     }
     do {
-      try configure(compressionSession, dimensions: dimensions)
+      try configure(compressionSession, dimensions: dimensions, chroma: chroma)
     } catch {
       VTCompressionSessionInvalidate(compressionSession)
       converter.invalidate()
@@ -176,11 +188,11 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     return (converter, compressionSession)
   }
 
-  private func configure(_ compressionSession: VTCompressionSession, dimensions: VideoOutputDimensions) throws {
-    let sessionProperties = settings.sessionProperties(outputWidth: dimensions.width, outputHeight: dimensions.height)
+  private func configure(_ compressionSession: VTCompressionSession, dimensions: VideoOutputDimensions, chroma: VideoStreamChroma) throws {
+    let sessionProperties = settings.sessionProperties(outputWidth: dimensions.width, outputHeight: dimensions.height, chroma: chroma)
     if case .compressedVideo = settings.format {
       logger.info().log(
-        "Rate control \(settings.rateControl) resolved to \(sessionProperties[kVTCompressionPropertyKey_AverageBitRate as String] ?? 0) bps average for w=\(dimensions.width)/h=\(dimensions.height)")
+        "Rate control \(settings.rateControl) resolved to \(sessionProperties[kVTCompressionPropertyKey_AverageBitRate as String] ?? 0) bps average for w=\(dimensions.width)/h=\(dimensions.height), chroma \(chroma.rawValue)")
     }
 
     let propertiesStatus = VTSessionSetProperties(compressionSession, propertyDictionary: sessionProperties as CFDictionary)
@@ -231,16 +243,16 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
 
     let encodeStart = ContinuousClock.now
 
-    // BGRA→NV12 (and scale, since the pool is destination-sized) in one pass; on failure the encoder
+    // BGRA→YCbCr (and scale, since the pool is destination-sized) in one pass; on failure the encoder
     // takes the BGRA frame and converts internally.
     if let converter {
       switch converter.convert(pixelBuffer) {
-      case let .converted(nv12Buffer):
-        bufferToWrite = nv12Buffer
+      case let .converted(convertedBuffer):
+        bufferToWrite = convertedBuffer
       case let .transferFailed(status):
-        logger.log("VTPixelTransferSession BGRA→NV12 failed: \(status) — falling back to BGRA input")
+        logger.log("VTPixelTransferSession BGRA→YCbCr failed: \(status) — falling back to BGRA input")
       case let .poolExhausted(status):
-        logger.log("Failed to get a pixel buffer from the NV12 pool: \(status)")
+        logger.log("Failed to get a pixel buffer from the converter's pool: \(status)")
       }
     }
 
