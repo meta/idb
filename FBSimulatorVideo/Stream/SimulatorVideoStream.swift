@@ -740,6 +740,7 @@ public actor SimulatorVideoStream: VideoStreamOperation {
             return intact || read == Self.maximumSurfaceReads
           })
         if !written {
+          framePusher.recordReadRedone()
           continue
         }
         if !asked {

@@ -198,6 +198,7 @@ final class SimulatorVideoStreamPushFrameTests: XCTestCase {
 
     XCTAssertEqual(pusher.reads, 2, "the read that straddled two frames must be done again")
     XCTAssertEqual(pusher.encoded, 1, "only the whole frame is encoded")
+    XCTAssertEqual(pusher.redone, 1)
     XCTAssertEqual(pusher.torn, 0)
   }
 
@@ -217,6 +218,7 @@ final class SimulatorVideoStreamPushFrameTests: XCTestCase {
 
     XCTAssertEqual(pusher.reads, SimulatorVideoStream.maximumSurfaceReads)
     XCTAssertEqual(pusher.encoded, 1, "a frame must still be pushed when the surface never stands still")
+    XCTAssertEqual(pusher.redone, SimulatorVideoStream.maximumSurfaceReads - 1)
     XCTAssertEqual(pusher.torn, 1, "and it is counted as torn")
   }
 
@@ -316,12 +318,14 @@ private final class AskingFramePusher: FramePusher, @unchecked Sendable {
   private let lock = NSLock()
   private var readCount = 0
   private var encodedCount = 0
+  private var redoneCount = 0
   private var tornCount = 0
   /// Called during each read with its number, starting at 1.
   var onRead: ((Int) -> Void)?
 
   var reads: Int { lock.withLock { readCount } }
   var encoded: Int { lock.withLock { encodedCount } }
+  var redone: Int { lock.withLock { redoneCount } }
   var torn: Int { lock.withLock { tornCount } }
 
   func setup(source: VideoFrameSource, edgeInsets: VideoStreamEdgeInsets) throws {}
@@ -352,6 +356,10 @@ private final class AskingFramePusher: FramePusher, @unchecked Sendable {
 
   func recordTornFrame() {
     lock.withLock { tornCount += 1 }
+  }
+
+  func recordReadRedone() {
+    lock.withLock { redoneCount += 1 }
   }
 }
 

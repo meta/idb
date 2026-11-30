@@ -298,6 +298,10 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     statsRecorder.recordTornFrame()
   }
 
+  func recordReadRedone() {
+    statsRecorder.recordReadRedone()
+  }
+
   func currentStats() -> VideoEncoderStats? {
     statsRecorder.snapshot
   }

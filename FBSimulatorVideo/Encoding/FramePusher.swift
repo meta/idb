@@ -41,6 +41,8 @@ protocol FramePusher: AnyObject {
   func completeFrames()
   /// A frame was written although the source surface changed while it was being read; counted in the pusher's stats.
   func recordTornFrame()
+  /// A read of the source was thrown away and done again because the surface changed under it.
+  func recordReadRedone()
   func currentStats() -> VideoEncoderStats?
 }
 
@@ -57,6 +59,7 @@ extension FramePusher {
     return true
   }
 
+  func recordReadRedone() {}
   func warm(with pixelBuffer: CVPixelBuffer) throws {}
   func completeFrames() {}
   func recordTornFrame() {}
