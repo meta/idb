@@ -114,16 +114,25 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     let dimensions = VideoOutputDimensions.calculate(
       sourceWidth: sourceWidth, sourceHeight: sourceHeight,
       scaleFactor: scaleFactor, edgeInsets: edgeInsets)
-    let destinationWidth = dimensions.width
-    let destinationHeight = dimensions.height
     if let scaleFactor, scaleFactor > 0, scaleFactor < 1 {
-      logger.info().log("Applying \(scaleFactor) scale from w=\(sourceWidth)/h=\(sourceHeight) to output w=\(destinationWidth)/h=\(destinationHeight)")
+      logger.info().log("Applying \(scaleFactor) scale from w=\(sourceWidth)/h=\(sourceHeight) to output w=\(dimensions.width)/h=\(dimensions.height)")
     }
 
+    let pipeline = try makePipeline(dimensions: dimensions, encoderSpecification: encoderSpecification)
+    self.converter = pipeline.converter
+    self.compressionSession = pipeline.session
+  }
+
+  /// The converter and the compression session, set up and ready to encode. Whatever was made before a step
+  /// failed is released again.
+  private func makePipeline(
+    dimensions: VideoOutputDimensions, encoderSpecification: [String: Any]
+  ) throws -> (converter: PixelBufferConverter, session: VTCompressionSession) {
+    let destinationWidth = dimensions.width
+    let destinationHeight = dimensions.height
     let converter = try PixelBufferConverter(
       outputWidth: destinationWidth, outputHeight: destinationHeight, pixelFormat: PixelBufferConverter.encoderPixelFormat,
       destinationColor: settings.colorDescription)
-    self.converter = converter
     logger.info().log("Created BGRA→NV12 conversion pipeline at w=\(destinationWidth)/h=\(destinationHeight) (GPU via VTPixelTransferSession)")
 
     // No create-time output callback: each frame is encoded with the block-based
@@ -149,17 +158,29 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
       logger.info().log("Hardware compression session refused (\(status)); retrying with a software encoder allowed")
       status = createCompressionSession(fallback)
     }
-    if status != noErr {
+    guard status == noErr else {
+      converter.invalidate()
       throw VideoToolboxFramePusherError.failedToStartCompressionSession(status: status)
     }
     guard let compressionSession else {
+      converter.invalidate()
       throw VideoToolboxFramePusherError.compressionSessionNil
     }
+    do {
+      try configure(compressionSession, dimensions: dimensions)
+    } catch {
+      VTCompressionSessionInvalidate(compressionSession)
+      converter.invalidate()
+      throw error
+    }
+    return (converter, compressionSession)
+  }
 
-    let sessionProperties = settings.sessionProperties(outputWidth: destinationWidth, outputHeight: destinationHeight)
+  private func configure(_ compressionSession: VTCompressionSession, dimensions: VideoOutputDimensions) throws {
+    let sessionProperties = settings.sessionProperties(outputWidth: dimensions.width, outputHeight: dimensions.height)
     if case .compressedVideo = settings.format {
       logger.info().log(
-        "Rate control \(settings.rateControl) resolved to \(sessionProperties[kVTCompressionPropertyKey_AverageBitRate as String] ?? 0) bps average for w=\(destinationWidth)/h=\(destinationHeight)")
+        "Rate control \(settings.rateControl) resolved to \(sessionProperties[kVTCompressionPropertyKey_AverageBitRate as String] ?? 0) bps average for w=\(dimensions.width)/h=\(dimensions.height)")
     }
 
     let propertiesStatus = VTSessionSetProperties(compressionSession, propertyDictionary: sessionProperties as CFDictionary)
@@ -170,7 +191,6 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     if prepareStatus != noErr {
       throw VideoToolboxFramePusherError.failedToPrepareCompressionSession(status: prepareStatus)
     }
-    self.compressionSession = compressionSession
   }
 
   func tearDown() throws {
