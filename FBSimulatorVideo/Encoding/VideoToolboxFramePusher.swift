@@ -190,6 +190,19 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     frameDuration: TimeInterval,
     forceKeyFrame: Bool
   ) throws {
+    _ = try writeEncodedFrame(
+      pixelBuffer, frameNumber: frameNumber, timeAtFirstFrame: timeAtFirstFrame, frameDuration: frameDuration, forceKeyFrame: forceKeyFrame,
+      sourceIsIntact: { true })
+  }
+
+  func writeEncodedFrame(
+    _ pixelBuffer: CVPixelBuffer,
+    frameNumber: UInt,
+    timeAtFirstFrame: TimeInterval,
+    frameDuration: TimeInterval,
+    forceKeyFrame: Bool,
+    sourceIsIntact: () -> Bool
+  ) throws -> Bool {
     guard let compressionSession else {
       throw VideoToolboxFramePusherError.missingCompressionSession
     }
@@ -197,7 +210,6 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     var bufferToWrite = pixelBuffer
 
     let encodeStart = ContinuousClock.now
-    statsRecorder.recordSubmissionStarting(at: encodeStart)
 
     // BGRA→NV12 (and scale, since the pool is destination-sized) in one pass; on failure the encoder
     // takes the BGRA frame and converts internally.
@@ -218,6 +230,13 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     if frameNumber == 0 || forceKeyFrame {
       frameProperties = [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true]
     }
+
+    // The conversion above was the last read of the source. One that was written into meanwhile is part one frame and
+    // part the next, so it is not encoded; the converted buffer goes back to its pool.
+    guard sourceIsIntact() else {
+      return false
+    }
+    statsRecorder.recordSubmissionStarting(at: encodeStart)
 
     // `[weak self]`: the session does not retain the pusher, so a strong capture would be a cycle
     // (pusher → session → handler → pusher). The handler may run on a VideoToolbox thread after this
@@ -241,6 +260,7 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     if status != 0 {
       throw VideoToolboxFramePusherError.failedToCompress(status: status)
     }
+    return true
   }
 
   /// A keyframe, so the session's next frame need not reference it; that frame is forced to a keyframe anyway.

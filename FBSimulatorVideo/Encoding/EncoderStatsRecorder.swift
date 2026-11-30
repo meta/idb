@@ -18,6 +18,7 @@ public struct VideoEncoderStats: Sendable {
   public var dropCount: UInt = 0
   var writeFailureCount: UInt = 0
   public var encodeErrorCount: UInt = 0
+  /// Frames written although the surface changed while they were read.
   public var tornFrameCount: UInt = 0
   public var totalEncodedBytes: UInt = 0
   var totalEncodeSubmitSeconds: TimeInterval = 0
@@ -135,7 +136,7 @@ final class EncoderStatsRecorder: Sendable {
     return unsafe String(format: "First encode callback received %.1f ms after its frame was submitted", (ContinuousClock.now - firstSubmission).seconds * 1000)
   }
 
-  /// The source surface changed while a frame was being read.
+  /// A frame was written although the source surface changed while it was being read.
   func recordTornFrame() {
     log.update { $0.stats.tornFrameCount += 1 }
   }
