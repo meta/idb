@@ -207,6 +207,9 @@ public actor SimulatorVideoStream: VideoStreamOperation {
   private var presentedSurfaceSeed: UInt32?
   /// Whether the next triggered push must force the keyframe of an overlay swap whose own push was held back
   private var keyFrameHeldBack = false
+  /// A forced keyframe whose frame the consumer had no room for: the next frame pushed is a keyframe,
+  /// so a keyframe request is never lost to backpressure.
+  private var keyFrameOwed = false
 
   var pixelBuffer: CVPixelBuffer?
   /// The mounted surface as the interface shows it.
@@ -696,9 +699,12 @@ public actor SimulatorVideoStream: VideoStreamOperation {
     guard let pixelBuffer, let consumer, let framePusher else {
       return
     }
+    let forceKeyFrame = forceKeyFrame || keyFrameOwed
     if !consumer.hasCapacityForFrame(logger: logger) {
+      keyFrameOwed = forceKeyFrame
       return
     }
+    keyFrameOwed = false
 
     // Uptime is monotonic; the wall clock steps under NTP and can hand the encoder (and a file
     // writer) a timestamp earlier than the previous frame's.
