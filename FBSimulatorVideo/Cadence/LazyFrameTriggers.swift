@@ -108,12 +108,12 @@ final class LazyFrameTriggers: AsyncSequence, Sendable {
 
   private func signal(_ mark: @Sendable (inout Pending) -> Void) {
     let now = DispatchTime.now().uptimeNanoseconds
-    let release = state.withLock { state -> Release in
+    let decision = state.withLock { state -> Release in
       mark(&state.pending)
       state.pending.signaled = true
       return release(&state, now: now)
     }
-    perform(release)
+    perform(decision)
   }
 
   private func release(_ state: inout State, now: UInt64) -> Release {
@@ -148,14 +148,14 @@ final class LazyFrameTriggers: AsyncSequence, Sendable {
   /// released in the meantime moves the moment a later signal is due, so the look is taken again from there.
   private func releaseLate() {
     let now = DispatchTime.now().uptimeNanoseconds
-    let release = state.withLock { state -> Release in
+    let decision = state.withLock { state -> Release in
       state.lateReleaseScheduled = false
       guard state.pending.signaled, !state.finished else {
         return .alreadyScheduled
       }
       return release(&state, now: now)
     }
-    perform(release)
+    perform(decision)
   }
 
   fileprivate func takePending() -> Pending {
