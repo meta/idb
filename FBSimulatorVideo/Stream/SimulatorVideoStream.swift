@@ -210,6 +210,9 @@ public actor SimulatorVideoStream: VideoStreamOperation {
   /// A forced keyframe whose frame the consumer had no room for: the next frame pushed is a keyframe,
   /// so a keyframe request is never lost to backpressure.
   private var keyFrameOwed = false
+  private var retryAfterDropTask: Task<Void, Never>?
+  /// Retries since the consumer last took a frame.
+  private var retriesSinceLastPush = 0
 
   var pixelBuffer: CVPixelBuffer?
   /// The mounted surface as the interface shows it.
@@ -496,6 +499,8 @@ public actor SimulatorVideoStream: VideoStreamOperation {
     lazyTriggers = nil
     framePusherTask?.cancel()
     framePusherTask = nil
+    retryAfterDropTask?.cancel()
+    retryAfterDropTask = nil
   }
 
   // MARK: - Framebuffer Events
@@ -702,9 +707,14 @@ public actor SimulatorVideoStream: VideoStreamOperation {
     let forceKeyFrame = forceKeyFrame || keyFrameOwed
     if !consumer.hasCapacityForFrame(logger: logger) {
       keyFrameOwed = forceKeyFrame
+      scheduleRetryAfterDrop()
       return
     }
     keyFrameOwed = false
+    // This frame carries the latest screen, so a retry scheduled for an earlier drop is not needed.
+    retryAfterDropTask?.cancel()
+    retryAfterDropTask = nil
+    retriesSinceLastPush = 0
 
     // Uptime is monotonic; the wall clock steps under NTP and can hand the encoder (and a file
     // writer) a timestamp earlier than the previous frame's.
@@ -764,6 +774,29 @@ public actor SimulatorVideoStream: VideoStreamOperation {
     CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly)
 
     self.frameNumber = frameNumber + 1
+  }
+
+  /// A frame dropped because the consumer was full is the latest state of the screen until the Simulator draws
+  /// again, which on a still screen it never does. So the push is tried again: after 33 ms, then twice as long
+  /// each time while the consumer stays full, up to 0.5 s. A stream at a fixed frame rate pushes again by itself.
+  private func scheduleRetryAfterDrop() {
+    guard case .lazy = cadence, retryAfterDropTask == nil else {
+      return
+    }
+    let delay = min(33 << min(retriesSinceLastPush, 4), 500)
+    retriesSinceLastPush += 1
+    retryAfterDropTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(delay))
+      guard !Task.isCancelled else {
+        return
+      }
+      await self?.retryDroppedFrame()
+    }
+  }
+
+  private func retryDroppedFrame() {
+    retryAfterDropTask = nil
+    pushFrame(forceKeyFrame: false)
   }
 
   /// Lays overlays out on the current canvas from now on, as it changes with rotations and switches between

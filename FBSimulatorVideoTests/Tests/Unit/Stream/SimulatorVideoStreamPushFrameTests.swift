@@ -107,6 +107,25 @@ final class SimulatorVideoStreamPushFrameTests: XCTestCase {
     XCTAssertEqual(encodeFailureLogs.count, 1, "an encode submission failure must be logged once: \(started.logger.messages)")
   }
 
+  func testAFrameTheConsumerHadNoRoomForIsPushedOnceItHasRoom() async throws {
+    let consumer = BackedUpConsumer()
+    let started = try await startStream(consumer: consumer)
+    defer { Task { [stream = started.stream] in try? await stream.stopStreaming() } }
+
+    consumer.queued = 5
+    await started.stream.pushFrame(forceKeyFrame: false)
+    XCTAssertEqual(started.pusher.writes.count, 0, "a full consumer is not handed a frame")
+
+    // The screen stays still: nothing but the retry can push its last state.
+    consumer.queued = 0
+    for _ in 0..<200 where started.pusher.writes.isEmpty {
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    XCTAssertEqual(started.pusher.writes.count, 1, "the dropped frame must be pushed once there is room")
+    try await Task.sleep(nanoseconds: 150_000_000)
+    XCTAssertEqual(started.pusher.writes.count, 1, "and only once")
+  }
+
   func testAKeyFrameTheConsumerHadNoRoomForIsOwedToTheNextFrame() async throws {
     let consumer = BackedUpConsumer()
     let started = try await startStream(consumer: consumer)
@@ -119,6 +138,20 @@ final class SimulatorVideoStreamPushFrameTests: XCTestCase {
     await started.stream.pushFrame(forceKeyFrame: false)
 
     XCTAssertEqual(started.pusher.writes.map(\.forceKeyFrame), [true, false], "the keyframe asked for while the consumer was full is the next frame pushed")
+  }
+
+  func testAPushThatSucceedsCancelsTheRetryOfAnEarlierDrop() async throws {
+    let consumer = BackedUpConsumer()
+    let started = try await startStream(consumer: consumer)
+    defer { Task { [stream = started.stream] in try? await stream.stopStreaming() } }
+
+    consumer.queued = 5
+    await started.stream.pushFrame(forceKeyFrame: false)
+    consumer.queued = 0
+    await started.stream.pushFrame(forceKeyFrame: false)
+
+    try await Task.sleep(nanoseconds: 200_000_000)
+    XCTAssertEqual(started.pusher.writes.count, 1, "the frame pushed since carries the latest screen, so the retry has nothing to add")
   }
 
   func testMediaOriginIsUnknownBeforeAFrameWasPushed() async throws {
