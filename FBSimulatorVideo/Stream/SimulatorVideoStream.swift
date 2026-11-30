@@ -213,6 +213,8 @@ public actor SimulatorVideoStream: VideoStreamOperation {
   private var retryAfterDropTask: Task<Void, Never>?
   /// Retries since the consumer last took a frame.
   private var retriesSinceLastPush = 0
+  /// Frames dropped since the consumer became full, logged once when it catches up.
+  private var droppedSinceFull: Int?
 
   var pixelBuffer: CVPixelBuffer?
   /// The mounted surface as the interface shows it.
@@ -705,10 +707,21 @@ public actor SimulatorVideoStream: VideoStreamOperation {
       return
     }
     let forceKeyFrame = forceKeyFrame || keyFrameOwed
-    if !consumer.hasCapacityForFrame(logger: logger) {
+    let capacity = consumer.frameCapacity()
+    if !capacity.hasCapacity {
+      if let dropped = droppedSinceFull {
+        droppedSinceFull = dropped + 1
+      } else {
+        droppedSinceFull = 1
+        logger.log("Consumer is overflown. Number of unsent frames: \(capacity.queued)")
+      }
       keyFrameOwed = forceKeyFrame
       scheduleRetryAfterDrop()
       return
+    }
+    if let dropped = droppedSinceFull {
+      logger.log("Consumer caught up after \(dropped) dropped frames")
+      droppedSinceFull = nil
     }
     keyFrameOwed = false
     // This frame carries the latest screen, so a retry scheduled for an earlier drop is not needed.

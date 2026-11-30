@@ -154,6 +154,23 @@ final class SimulatorVideoStreamPushFrameTests: XCTestCase {
     XCTAssertEqual(started.pusher.writes.count, 1, "the frame pushed since carries the latest screen, so the retry has nothing to add")
   }
 
+  func testAFullConsumerIsLoggedWhenItFillsAndWhenItCatchesUp() async throws {
+    let consumer = BackedUpConsumer()
+    let started = try await startStream(consumer: consumer)
+    defer { Task { [stream = started.stream] in try? await stream.stopStreaming() } }
+
+    consumer.queued = 5
+    for _ in 0..<4 {
+      await started.stream.pushFrame(forceKeyFrame: false)
+    }
+    consumer.queued = 0
+    await started.stream.pushFrame(forceKeyFrame: false)
+
+    let messages = started.logger.messages.compactMap { $0 as? String }
+    XCTAssertEqual(messages.filter { $0.contains("Consumer is overflown") }.count, 1, "once when it fills, not for every frame dropped: \(messages)")
+    XCTAssertEqual(messages.filter { $0.contains("Consumer caught up after 4 dropped frames") }.count, 1, "\(messages)")
+  }
+
   func testMediaOriginIsUnknownBeforeAFrameWasPushed() async throws {
     // Starting a stream pushes its first frame as the surface mounts, so the only stream that has
     // pushed nothing is one that has not started.
