@@ -28,11 +28,14 @@ struct FrameTrigger {
 ///
 /// Triggers are paced to at most `maximumFramesPerSecond`, so a display that presents more often than a viewer
 /// shows (120 Hz, or a Simulator that presents twice within one 60 Hz interval) does not cost an encode per frame.
-/// Each signal is paced as it comes:
+/// The pacing never holds a signal that is due:
 ///
-/// - A signal that comes an interval or more after the last trigger is released at once.
-/// - A signal that comes sooner is held until the interval has passed, and is then released together with any
-///   that came after it, so the newest content is still pushed but never twice within one interval.
+/// - A signal that comes about an interval or more after the last trigger (within a quarter of an interval of
+///   it) is released at once, so the push reads the surface the moment the Simulator has presented the frame,
+///   while the surface is still.
+/// - A signal that comes sooner is not released. If one that is due follows, that one is released and reports
+///   both. If none does, the early one is released a quarter of an interval after it was due, so the last state
+///   of the screen is always pushed.
 final class LazyFrameTriggers: AsyncSequence, Sendable {
   typealias Element = FrameTrigger
 
@@ -67,9 +70,13 @@ final class LazyFrameTriggers: AsyncSequence, Sendable {
 
   private let state = OSAllocatedUnfairLock(initialState: State())
   private let intervalNanos: UInt64
+  /// How much sooner than the interval a signal may come and still be released at once, and how long after the
+  /// interval a signal that came too soon waits for one that is due.
+  private let toleranceNanos: UInt64
 
   init(maximumFramesPerSecond: UInt = LazyFrameTriggers.defaultMaximumFramesPerSecond) {
     self.intervalNanos = NSEC_PER_SEC / UInt64(maximumFramesPerSecond)
+    self.toleranceNanos = intervalNanos / 4
     // The builder hands back the continuation synchronously, so the IUO is assigned before use.
     // swiftlint:disable:next implicitly_unwrapped_optional
     var continuation: AsyncStream<Void>.Continuation!
@@ -110,7 +117,7 @@ final class LazyFrameTriggers: AsyncSequence, Sendable {
   }
 
   private func release(_ state: inout State, now: UInt64) -> Release {
-    if now >= state.lastReleaseNanos + intervalNanos {
+    if now + toleranceNanos >= state.lastReleaseNanos + intervalNanos {
       state.lastReleaseNanos = now
       return .now
     }
@@ -118,7 +125,7 @@ final class LazyFrameTriggers: AsyncSequence, Sendable {
       return .alreadyScheduled
     }
     state.lateReleaseScheduled = true
-    return .later(atUptimeNanos: state.lastReleaseNanos + intervalNanos)
+    return .later(atUptimeNanos: state.lastReleaseNanos + intervalNanos + toleranceNanos)
   }
 
   private func perform(_ release: Release) {
