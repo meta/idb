@@ -91,6 +91,19 @@ final class PixelBufferConverter {
     ]
   }
 
+  /// A buffer from the pool, as `convert` hands them out but with nothing written to it.
+  func makeOutputBuffer() throws -> CVPixelBuffer {
+    guard let pool else {
+      throw VideoToolboxFramePusherError.outputBufferUnavailable(status: kCVReturnInvalidArgument)
+    }
+    var buffer: CVPixelBuffer?
+    let status = unsafe CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+    guard status == kCVReturnSuccess, let buffer else {
+      throw VideoToolboxFramePusherError.outputBufferUnavailable(status: status)
+    }
+    return buffer
+  }
+
   /// The converted frame, or a failure the caller decides how to fall back from.
   enum Conversion {
     case converted(CVPixelBuffer)

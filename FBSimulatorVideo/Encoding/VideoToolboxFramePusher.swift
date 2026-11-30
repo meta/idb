@@ -12,6 +12,23 @@ import FBSimulatorControl
 import FBVideoCore
 import Foundation
 import VideoToolbox
+import os
+
+extension CMFormatDescription {
+  /// `chromaFormat` in an HEVC decoder configuration record for 4:4:4.
+  static let hevcChromaFormat444: UInt8 = 3
+
+  /// The chroma format an HEVC stream's decoder configuration record (`hvcC`) declares: 1 for 4:2:0, 2 for 4:2:2,
+  /// 3 for 4:4:4. nil when the description carries no such record.
+  var hevcChromaFormat: UInt8? {
+    let atoms = CMFormatDescriptionGetExtension(self, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+    // The record's 17th byte: two bits of chroma format under six reserved ones.
+    guard let record = atoms?["hvcC"] as? Data, record.count > 16 else {
+      return nil
+    }
+    return record[record.startIndex + 16] & 0x3
+  }
+}
 
 /// Errors from the VideoToolbox sessions a `VideoToolboxFramePusher` (and `PixelBufferConverter`) drives.
 enum VideoToolboxFramePusherError: Error {
@@ -22,6 +39,10 @@ enum VideoToolboxFramePusherError: Error {
   case failedToPrepareCompressionSession(status: OSStatus)
   case missingCompressionSession
   case failedToCompress(status: OSStatus)
+  case fullChromaNotEncoded
+  case outputBufferUnavailable(status: CVReturn)
+  case noFrameEncoded
+  case noChromaFormatDeclared
 }
 
 extension VideoToolboxFramePusherError: LocalizedError {
@@ -41,6 +62,14 @@ extension VideoToolboxFramePusherError: LocalizedError {
       return "No compression session"
     case .failedToCompress(let status):
       return "Failed to compress \(status)"
+    case .fullChromaNotEncoded:
+      return "The encoder took the 4:4:4 profile but did not encode 4:4:4"
+    case .outputBufferUnavailable(let status):
+      return "Failed to get a pixel buffer from the converter's pool: \(status)"
+    case .noFrameEncoded:
+      return "The encoder returned no frame for the 4:4:4 check"
+    case .noChromaFormatDeclared:
+      return "The encoded frame declares no HEVC chroma format"
     }
   }
 }
@@ -180,12 +209,54 @@ final class VideoToolboxFramePusher: FramePusher, @unchecked Sendable {
     }
     do {
       try configure(compressionSession, dimensions: dimensions, chroma: chroma)
+      if chroma == .full, try !encodesFullChroma(compressionSession, converter: converter) {
+        throw VideoToolboxFramePusherError.fullChromaNotEncoded
+      }
     } catch {
       VTCompressionSessionInvalidate(compressionSession)
       converter.invalidate()
       throw error
     }
     return (converter, compressionSession)
+  }
+
+  /// Whether the session's output really is 4:4:4. An encoder takes the name of a profile it does not have without
+  /// complaint, and that name reads back as set, so the only proof is a frame: one is encoded here and the chroma
+  /// format its parameter sets declare is read. A frame that cannot be made, encoded or read throws its own error
+  /// rather than answering. The frame is a keyframe whose output is dropped, as in `warm`, which also spares the
+  /// first real frame the encoder's start-up.
+  private func encodesFullChroma(_ compressionSession: VTCompressionSession, converter: PixelBufferConverter) throws -> Bool {
+    let frame = try converter.makeOutputBuffer()
+    let probe = OSAllocatedUnfairLock<(status: OSStatus, encoded: Bool, chromaFormat: UInt8?)?>(initialState: nil)
+    let status = VTCompressionSessionEncodeFrame(
+      compressionSession,
+      imageBuffer: frame,
+      presentationTimeStamp: .zero,
+      duration: .invalid,
+      frameProperties: [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary,
+      infoFlagsOut: nil,
+      outputHandler: { status, _, sampleBuffer in
+        let chromaFormat = sampleBuffer.flatMap { CMSampleBufferGetFormatDescription($0) }?.hevcChromaFormat
+        probe.withLock { $0 = (status, sampleBuffer != nil, chromaFormat) }
+      }
+    )
+    guard status == noErr else {
+      throw VideoToolboxFramePusherError.failedToCompress(status: status)
+    }
+    VTCompressionSessionCompleteFrames(compressionSession, untilPresentationTimeStamp: .invalid)
+    guard let result = probe.withLock({ $0 }) else {
+      throw VideoToolboxFramePusherError.noFrameEncoded
+    }
+    guard result.status == noErr else {
+      throw VideoToolboxFramePusherError.failedToCompress(status: result.status)
+    }
+    guard result.encoded else {
+      throw VideoToolboxFramePusherError.noFrameEncoded
+    }
+    guard let chromaFormat = result.chromaFormat else {
+      throw VideoToolboxFramePusherError.noChromaFormatDeclared
+    }
+    return chromaFormat == CMFormatDescription.hevcChromaFormat444
   }
 
   private func configure(_ compressionSession: VTCompressionSession, dimensions: VideoOutputDimensions, chroma: VideoStreamChroma) throws {
