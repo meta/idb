@@ -29,9 +29,24 @@ struct DeviceVideoTests {
       connectionProperties: transport.map { .init(transportType: $0) })
   }
 
-  private func select(_ candidates: [Candidate], coreDevices: [CoreDeviceEntry]) -> Candidate? {
-    DeviceVideo.CaptureIdentity(udid: phoneA, coreDevices: coreDevices)
+  private func select(_ candidates: [Candidate], coreDevices: [CoreDeviceEntry], usbSerials: Set<String> = []) -> Candidate? {
+    DeviceVideo.CaptureIdentity(udid: phoneA, coreDevices: coreDevices, usbSerials: usbSerials)
       .match(among: candidates, uniqueID: \.uniqueID, localizedName: \.name)
+  }
+
+  @Test
+  func acceptsUSBSerialWhenCoreDeviceReportsLocalNetwork() {
+    let target = device(transport: "localNetwork")
+    #expect(select([screen], coreDevices: [target], usbSerials: ["PHONEA"]) == screen)
+    #expect(select([screen], coreDevices: [target], usbSerials: ["phone-b"]) == nil)
+  }
+
+  @Test
+  func refusesNameMatchWhenAnotherPhoneIsAlsoVerifiedOnUSB() {
+    let other = device(identifier: "core-device-b", udid: "phone-b", transport: "localNetwork")
+    #expect(select([screen], coreDevices: [device(), other], usbSerials: ["PHONEB"]) == nil)
+    let exact = Candidate(uniqueID: "core-device-a", name: "iPhone")
+    #expect(select([screen, exact], coreDevices: [device(), other], usbSerials: ["PHONEB"]) == exact)
   }
 
   @Test
@@ -64,7 +79,7 @@ struct DeviceVideoTests {
 
   @Test
   func doesNotPickASameNamedWiredDeviceWhoseScreenIsListedFirst() {
-    let identity = DeviceVideo.CaptureIdentity(udid: phoneA, coreDevices: [device(), device(identifier: "core-device-b", udid: "phone-b")])
+    let identity = DeviceVideo.CaptureIdentity(udid: phoneA, coreDevices: [device(), device(identifier: "core-device-b", udid: "phone-b")], usbSerials: [])
     #expect(identity.match(among: [screen], uniqueID: \.uniqueID, localizedName: \.name) == nil)
     #expect(identity.nameAmbiguity?.contains("2 wired devices are named 'iPhone'") == true)
     let exact = Candidate(uniqueID: "core-device-a", name: "iPhone")

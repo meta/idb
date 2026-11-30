@@ -10,6 +10,7 @@ import CoreMediaIO
 import FBControlCore
 import FBVideoCore
 import Foundation
+import IOKit
 
 private enum DeviceVideoError: Error {
   case failedToEnableScreenCaptureDevices(status: OSStatus)
@@ -72,17 +73,44 @@ public final class DeviceVideo {
     return AVCaptureDevice.DiscoverySession(deviceTypes: [external], mediaType: .muxed, position: .unspecified)
   }
 
+  private static func attachedAppleUSBSerials() -> Set<String> {
+    var iterator: io_iterator_t = 0
+    let status = unsafe IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &iterator)
+    guard status == KERN_SUCCESS else { return [] }
+    defer { IOObjectRelease(iterator) }
+
+    var serials: Set<String> = []
+    while case let entry = IOIteratorNext(iterator), entry != 0 {
+      defer { IOObjectRelease(entry) }
+      let vendor = unsafe IORegistryEntryCreateCFProperty(entry, "idVendor" as CFString, kCFAllocatorDefault, 0)
+      guard (unsafe vendor?.takeRetainedValue() as? NSNumber)?.intValue == 0x05AC else { continue }
+      let serial = unsafe IORegistryEntryCreateCFProperty(entry, "USB Serial Number" as CFString, kCFAllocatorDefault, 0)
+      if let value = unsafe serial?.takeRetainedValue() as? String, !value.isEmpty {
+        serials.insert(value)
+      }
+    }
+    return serials
+  }
+
   struct CaptureIdentity {
     private let identifier: String?
     private let wiredName: String?
     private let wiredNameCount: Int
 
-    init(udid: String, coreDevices: [CoreDeviceEntry]) {
+    private static func usbIdentity(_ value: String) -> String {
+      value.replacingOccurrences(of: "-", with: "").uppercased()
+    }
+
+    init(udid: String, coreDevices: [CoreDeviceEntry], usbSerials: Set<String>) {
       let requested = coreDevices.filter { $0.udid == udid }
       identifier = requested.count == 1 ? requested.first?.identifier : nil
-      if requested.count == 1, let device = requested.first, device.isWired, let name = device.name, !name.isEmpty {
+      let connectedSerials = Set(usbSerials.map(Self.usbIdentity).filter { !$0.isEmpty })
+      let wired = coreDevices.filter { device in
+        device.isWired || device.udid.map { connectedSerials.contains(Self.usbIdentity($0)) } == true
+      }
+      if requested.count == 1, let device = wired.first(where: { $0.udid == udid }), let name = device.name, !name.isEmpty {
         wiredName = name
-        wiredNameCount = coreDevices.count { $0.isWired && $0.name == name }
+        wiredNameCount = wired.count { $0.name == name }
       } else {
         wiredName = nil
         wiredNameCount = 0
@@ -118,14 +146,16 @@ public final class DeviceVideo {
     } catch {
       coreDeviceFailure = "CoreDevice identity unavailable: \(error.localizedDescription)"
     }
-    let identity = CaptureIdentity(udid: device.udid, coreDevices: coreDevices)
     let timeout = ControlCoreGlobalConfiguration.regularTimeout
     let deadline = Date().addingTimeInterval(timeout)
     while true {
       let candidates = discovery.devices
-      if let captureDevice = AVCaptureDevice(uniqueID: device.udid)
-        ?? identity.match(among: candidates, uniqueID: \.uniqueID, localizedName: \.localizedName)
-      {
+      if let captureDevice = AVCaptureDevice(uniqueID: device.udid) {
+        return captureDevice
+      }
+      let usbSerials = candidates.isEmpty ? [] : attachedAppleUSBSerials()
+      let identity = CaptureIdentity(udid: device.udid, coreDevices: coreDevices, usbSerials: usbSerials)
+      if let captureDevice = identity.match(among: candidates, uniqueID: \.uniqueID, localizedName: \.localizedName) {
         return captureDevice
       }
       if Date() >= deadline {

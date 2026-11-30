@@ -1757,6 +1757,7 @@ targets:
       - sdk: CoreMediaIO.framework
       - sdk: CoreVideo.framework
       - sdk: Foundation.framework
+      - sdk: IOKit.framework
   FBDeviceControlTests:
     type: bundle.unit-test
     platform: macOS
