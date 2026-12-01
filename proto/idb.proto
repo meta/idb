@@ -35,6 +35,7 @@ service CompanionService {
   rpc get_orientation(GetOrientationRequest) returns (GetOrientationResponse) {}
   rpc set_orientation(SetOrientationRequest) returns (SetOrientationResponse) {}
   rpc hinge_angle(HingeAngleRequest) returns (HingeAngleResponse) {}
+  rpc set_hinge_angle(SetHingeAngleRequest) returns (SetHingeAngleResponse) {}
   rpc hid(stream HIDEvent) returns (HIDResponse) {}
   rpc open_url(OpenUrlRequest) returns (OpenUrlRequest) {}
   rpc set_location(SetLocationRequest) returns (SetLocationResponse) {}
@@ -140,15 +141,54 @@ message SetOrientationRequest {
   // Physical landscape directions; legacy HID orientation encoding is
   // unchanged.
   HIDEvent.HIDOrientationType orientation = 1;
+  // Answer only once the change has taken effect, as `PostureConfirmation`
+  // describes. Supported on simulators only. A companion that predates this
+  // field answers without waiting, leaving `confirmation` unspecified.
+  bool confirm = 2;
 }
 
-message SetOrientationResponse {}
+// What the companion observed when confirming an orientation or hinge angle
+// change. When the active display's interface always rotates with the device
+// but has not followed the device orientation within two seconds, the call
+// fails instead. The system lays that interface out again only on a later
+// pose change, so repeating the same change on the same simulator is likely to
+// fail the same way.
+enum PostureConfirmation {
+  // The change was not confirmed.
+  POSTURE_CONFIRMATION_UNSPECIFIED = 0;
+  // The device reached the posture, the displays settled, and the active
+  // display, whose interface the system always rotates with the device, is
+  // laid out for the device orientation.
+  POSTURE_CONFIRMATION_APPLIED = 1;
+  // The device reached the posture, but the interface cannot show whether the
+  // system applied the device orientation: the active display's interface
+  // follows the foreground application, the active display cannot be
+  // identified, the displays have not settled, or the device orientation is
+  // flat or unknown.
+  POSTURE_CONFIRMATION_UNOBSERVABLE = 2;
+}
+
+message SetOrientationResponse {
+  PostureConfirmation confirmation = 1;
+}
 
 message HingeAngleRequest {}
 
 message HingeAngleResponse {
   // A fresh measured hinge angle in degrees, from 0 (closed) to 180 (flat).
   double angle = 1;
+}
+
+message SetHingeAngleRequest {
+  // Degrees, from 0 (closed) to 180 (flat).
+  double angle = 1;
+  // Answer only once the change has taken effect, as `PostureConfirmation`
+  // describes.
+  bool confirm = 2;
+}
+
+message SetHingeAngleResponse {
+  PostureConfirmation confirmation = 1;
 }
 
 message Payload {

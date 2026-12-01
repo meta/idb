@@ -6,7 +6,7 @@
  */
 
 @testable import CompanionLib
-import FBSimulatorControl
+@testable import FBSimulatorControl
 import Foundation
 import GRPCCore
 import IDBGRPCSwift
@@ -40,5 +40,39 @@ struct OrientationRequestTranslationTests {
     }
     let error = #expect(throws: (any Error).self) { try OrientationMethodHandler.orientation(.UNRECOGNIZED(99)) }
     #expect((error as? RPCError)?.code == .invalidArgument)
+  }
+
+  @Test
+  func confirmedWritesPreservePhysicalDirectionNames() throws {
+    let cases: [(Idb_HIDEvent.HIDOrientationType, SimulatorDeviceOrientation)] = [
+      (.portrait, .portrait), (.portraitUpsideDown, .portraitUpsideDown),
+      (.landscapeLeft, .landscapeLeft), (.landscapeRight, .landscapeRight),
+    ]
+    for (input, expected) in cases {
+      #expect(try OrientationMethodHandler.deviceOrientation(input) == expected)
+    }
+    let error = #expect(throws: (any Error).self) { try OrientationMethodHandler.deviceOrientation(.UNRECOGNIZED(99)) }
+    #expect((error as? RPCError)?.code == .invalidArgument)
+  }
+
+  @Test
+  func confirmationSurvivesTheWire() throws {
+    let configuration = SimulatorDisplayConfiguration(generation: 1, displays: [], active: .unresolved, phase: .settled)
+    let cases: [(SimulatorOrientationApplication, Idb_PostureConfirmation)] = [
+      (.applied(configuration), .applied), (.unobservable(configuration), .unobservable),
+    ]
+    for (application, expected) in cases {
+      let response = Idb_SetOrientationResponse.with { $0.confirmation = Idb_PostureConfirmation(application) }
+      #expect(try Idb_SetOrientationResponse(serializedBytes: response.serializedData()).confirmation == expected)
+    }
+  }
+
+  @Test
+  func hingeAngleOutsideTheHingeRangeIsAnInvalidArgument() throws {
+    #expect(try SetHingeAngleMethodHandler.angle(130).degrees == 130)
+    for degrees in [-1, 181, Double.nan] {
+      let error = #expect(throws: (any Error).self) { try SetHingeAngleMethodHandler.angle(degrees) }
+      #expect((error as? RPCError)?.code == .invalidArgument, "\(degrees)")
+    }
   }
 }

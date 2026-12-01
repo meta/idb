@@ -67,6 +67,37 @@ struct HingeAngleMethodHandler {
   }
 }
 
+/// Covers the guest reading a pose back and the displays settling after a hinge change, which takes about 4 seconds
+/// on a loaded host.
+private let postureConfirmationTimeout = Duration.seconds(10)
+
+/// Shared by the two steps of a confirmed hinge change: waiting for the hinge to read back and the displays to settle,
+/// then confirming the orientation on whichever display the change leaves active.
+private let hingeConfirmationTimeout = postureConfirmationTimeout * 2
+
+struct SetHingeAngleMethodHandler {
+  let target: CompanionTarget
+
+  func handle(request: Idb_SetHingeAngleRequest) async throws -> Idb_SetHingeAngleResponse {
+    let simulator = try target.simulator()
+    let angle = try Self.angle(request.angle)
+    guard request.confirm else {
+      try await simulator.hinge.set(angle)
+      return .init()
+    }
+    let application = try await simulator.hinge.set(angle, confirmingAppliedWithin: hingeConfirmationTimeout)
+    return .with { $0.confirmation = Idb_PostureConfirmation(application) }
+  }
+
+  static func angle(_ degrees: Double) throws -> SimulatorHingeAngle {
+    do {
+      return try SimulatorHingeAngle(degrees: degrees)
+    } catch {
+      throw RPCError(code: .invalidArgument, message: error.localizedDescription)
+    }
+  }
+}
+
 struct OrientationMethodHandler {
   let target: CompanionTarget
 
@@ -79,11 +110,20 @@ struct OrientationMethodHandler {
 
   func set(request: Idb_SetOrientationRequest) async throws -> Idb_SetOrientationResponse {
     if let device = target as? Device {
+      guard !request.confirm else {
+        throw RPCError(code: .unimplemented, message: "Confirming an orientation change is supported on simulators only")
+      }
       try await device.orientation.set(Self.physicalOrientation(request.orientation))
-    } else {
-      try await target.simulator().orientation.set(Self.orientation(request.orientation), convention: .device)
+      return .init()
     }
-    return .init()
+    let simulator = try target.simulator()
+    guard request.confirm else {
+      try await simulator.orientation.set(Self.orientation(request.orientation), convention: .device)
+      return .init()
+    }
+    let application = try await simulator.orientation.set(
+      Self.deviceOrientation(request.orientation), confirmingWithin: postureConfirmationTimeout)
+    return .with { $0.confirmation = Idb_PostureConfirmation(application) }
   }
 
   static func physicalOrientation(_ value: Idb_HIDEvent.HIDOrientationType) throws -> DeviceOrientation {
@@ -124,6 +164,16 @@ struct OrientationMethodHandler {
     }
   }
 
+  static func deviceOrientation(_ value: Idb_HIDEvent.HIDOrientationType) throws -> SimulatorDeviceOrientation {
+    switch value {
+    case .portrait: .portrait
+    case .portraitUpsideDown: .portraitUpsideDown
+    case .landscapeLeft: .landscapeLeft
+    case .landscapeRight: .landscapeRight
+    case .UNRECOGNIZED: throw RPCError(code: .invalidArgument, message: "Unrecognized orientation type")
+    }
+  }
+
   /// Shared with the HID stream, which carries the same orientation type in a different convention.
   static func orientation(_ value: Idb_HIDEvent.HIDOrientationType) throws -> SimulatorHIDDeviceOrientation {
     switch value {
@@ -132,6 +182,15 @@ struct OrientationMethodHandler {
     case .landscapeLeft: return .landscapeLeft
     case .landscapeRight: return .landscapeRight
     case .UNRECOGNIZED: throw RPCError(code: .invalidArgument, message: "Unrecognized orientation type")
+    }
+  }
+}
+
+extension Idb_PostureConfirmation {
+  init(_ application: SimulatorOrientationApplication) {
+    switch application {
+    case .applied: self = .applied
+    case .unobservable: self = .unobservable
     }
   }
 }
