@@ -8,7 +8,7 @@
 import Foundation
 
 public struct SimulatorHingeCommands {
-  private let simulator: Simulator
+  package let simulator: Simulator
 
   public init(simulator: Simulator) {
     self.simulator = simulator

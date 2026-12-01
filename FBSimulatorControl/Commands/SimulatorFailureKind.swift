@@ -18,6 +18,8 @@ public enum SimulatorFailureKind: Equatable, Sendable {
   case unsupported(capability: String)
   /// The simulator is not yet in a state that can answer: a service still starting, a display transition,
   /// or a configuration that moved under the operation. The same request may succeed shortly.
+  /// After the system drops a rotation (`SimulatorPoseConfirmationError.notApplied`), repeating the request is
+  /// unlikely to help unless the caller changes the pose first or uses another simulator.
   case notReady
   /// The attempt failed, or the request was wrong. Neither says anything about what the device can do.
   case failed
@@ -77,6 +79,9 @@ extension SimulatorPoseConfirmationError: SimulatorFailureClassifying {
     switch self {
     // The simulator answered, with a pose other than the one requested.
     case .notReached: .failed
+    // The system lays the interface out for a dropped rotation on a later pose change, so a retry that changes the pose
+    // or uses another simulator can succeed.
+    case .notApplied: .notReady
     }
   }
 }

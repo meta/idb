@@ -25,6 +25,11 @@ struct SimulatorFailureKindTests {
       SimulatorCoreDeviceError.unavailable("not booted"), SimulatorCoreDeviceError.timedOut,
       SimulatorDisplayError.changed, SimulatorDisplayError.transitioning, SimulatorDisplayError.noActiveIntegratedDisplay,
       SimulatorDisplayError.ambiguousActiveDisplays(["cover", "inner"]), SimulatorDisplayError.screensNotReported(within: 5),
+      SimulatorPoseConfirmationError.notApplied(
+        target: .landscapeLeft,
+        display: SimulatorDisplay(
+          uniqueID: "inner", name: "inner", activity: .active, isPrimary: false, isIntegrated: true,
+          bounds: CGRect(x: 0, y: 0, width: 2007, height: 2853), scale: 3, rotation: .clockwise)),
     ]
     for error in errors {
       #expect(SimulatorFailureKind(error) == .notReady, "\(error)")
