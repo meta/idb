@@ -8,9 +8,17 @@ from unittest.mock import AsyncMock, MagicMock
 
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
-from idb.common.types import HIDHinge, IdbException
+from idb.common.types import HIDHinge, IdbException, PostureConfirmation
 from idb.grpc.client import Client
-from idb.grpc.idb_pb2 import HingeAngleRequest, HingeAngleResponse
+from idb.grpc.idb_pb2 import (
+    HingeAngleRequest,
+    HingeAngleResponse,
+    POSTURE_CONFIRMATION_APPLIED,
+    POSTURE_CONFIRMATION_UNOBSERVABLE,
+    POSTURE_CONFIRMATION_UNSPECIFIED,
+    SetHingeAngleRequest,
+    SetHingeAngleResponse,
+)
 from idb.utils.testing import TestCase
 
 
@@ -21,6 +29,7 @@ class HingeTests(TestCase):
         self.client.logger = MagicMock()
         self.client.stub = MagicMock()
         self.client.stub.hinge_angle = AsyncMock()
+        self.client.stub.set_hinge_angle = AsyncMock()
 
     async def test_get_reads_again_after_an_external_change(self) -> None:
         self.client.stub.hinge_angle.side_effect = [
@@ -44,3 +53,36 @@ class HingeTests(TestCase):
         self.client.send_events = AsyncMock()
         await self.client.set_hinge_angle(130)
         self.client.send_events.assert_awaited_once_with([HIDHinge(angle=130)])
+
+    async def test_confirmed_set_asks_for_confirmation_and_returns_it(self) -> None:
+        self.client.send_events = AsyncMock()
+        for confirmation, expected in [
+            (POSTURE_CONFIRMATION_APPLIED, PostureConfirmation.APPLIED),
+            (POSTURE_CONFIRMATION_UNOBSERVABLE, PostureConfirmation.UNOBSERVABLE),
+        ]:
+            with self.subTest(expected=expected):
+                self.client.stub.set_hinge_angle.return_value = SetHingeAngleResponse(
+                    confirmation=confirmation
+                )
+                self.assertEqual(
+                    await self.client.set_hinge_angle_confirmed(130), expected
+                )
+                self.client.stub.set_hinge_angle.assert_awaited_with(
+                    SetHingeAngleRequest(angle=130, confirm=True)
+                )
+        self.client.send_events.assert_not_awaited()
+
+    async def test_confirmed_set_without_a_confirmation_is_not_a_success(
+        self,
+    ) -> None:
+        self.client.stub.set_hinge_angle.return_value = SetHingeAngleResponse(
+            confirmation=POSTURE_CONFIRMATION_UNSPECIFIED
+        )
+        with self.assertRaisesRegex(IdbException, "update idb_companion"):
+            await self.client.set_hinge_angle_confirmed(130)
+        # A companion that predates the RPC does not implement it.
+        self.client.stub.set_hinge_angle.side_effect = GRPCError(
+            Status.UNIMPLEMENTED, "Method not found"
+        )
+        with self.assertRaisesRegex(IdbException, "update idb_companion"):
+            await self.client.set_hinge_angle_confirmed(130)

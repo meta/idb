@@ -889,6 +889,26 @@ class HIDOrientationType(Enum):
     LANDSCAPE_RIGHT = 3
 
 
+class PostureConfirmation(Enum):
+    """What the companion observed once an orientation or hinge change took effect.
+
+    When the active display's interface always rotates with the device but has
+    not followed the device orientation within two seconds, the change fails
+    with `IdbException` instead. The system lays that interface out again only
+    on a later pose change, so repeating the same change on the same simulator
+    is likely to fail the same way.
+    """
+
+    # The active display's interface always rotates with the device, and the
+    # system has laid it out for the device orientation.
+    APPLIED = 1
+    # The interface cannot show whether the system applied the device
+    # orientation: the active display's interface follows the foreground
+    # application, the active display cannot be identified, the displays have
+    # not settled, or the orientation is flat or unknown.
+    UNOBSERVABLE = 2
+
+
 @dataclass(frozen=True)
 class HIDOrientation:
     orientation: HIDOrientationType
@@ -1399,6 +1419,15 @@ class Client(ABC):
         pass
 
     @abstractmethod
+    async def set_orientation_confirmed(
+        self, orientation: HIDOrientationType
+    ) -> PostureConfirmation:
+        """Sets the physical device orientation and returns once the change has
+        taken effect, raising `IdbException` when the companion could not
+        confirm it."""
+        pass
+
+    @abstractmethod
     async def rotate(self, orientation: HIDOrientationType) -> None:
         pass
 
@@ -1408,6 +1437,13 @@ class Client(ABC):
 
     @abstractmethod
     async def set_hinge_angle(self, angle: float) -> None:
+        pass
+
+    @abstractmethod
+    async def set_hinge_angle_confirmed(self, angle: float) -> PostureConfirmation:
+        """Sets the hinge angle in degrees and returns once the change has
+        taken effect, raising `IdbException` when the companion could not
+        confirm it."""
         pass
 
     @abstractmethod

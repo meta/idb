@@ -8,12 +8,21 @@ from unittest.mock import AsyncMock, MagicMock
 
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
-from idb.common.types import DeviceOrientation, HIDOrientationType, IdbException
+from idb.common.types import (
+    DeviceOrientation,
+    HIDOrientationType,
+    IdbException,
+    PostureConfirmation,
+)
 from idb.grpc.client import Client
 from idb.grpc.idb_pb2 import (
     GetOrientationRequest,
     GetOrientationResponse,
+    POSTURE_CONFIRMATION_APPLIED,
+    POSTURE_CONFIRMATION_UNOBSERVABLE,
+    POSTURE_CONFIRMATION_UNSPECIFIED,
     SetOrientationRequest,
+    SetOrientationResponse,
 )
 from idb.utils.testing import TestCase
 
@@ -60,3 +69,41 @@ class OrientationTests(TestCase):
                 SetOrientationRequest(orientation=orientation.value)
             )
         self.client.send_events.assert_not_awaited()
+
+    async def test_confirmed_set_asks_for_confirmation_and_returns_it(self) -> None:
+        for confirmation, expected in [
+            (POSTURE_CONFIRMATION_APPLIED, PostureConfirmation.APPLIED),
+            (POSTURE_CONFIRMATION_UNOBSERVABLE, PostureConfirmation.UNOBSERVABLE),
+        ]:
+            with self.subTest(expected=expected):
+                self.client.stub.set_orientation.return_value = SetOrientationResponse(
+                    confirmation=confirmation
+                )
+                self.assertEqual(
+                    await self.client.set_orientation_confirmed(
+                        HIDOrientationType.LANDSCAPE_LEFT
+                    ),
+                    expected,
+                )
+                self.client.stub.set_orientation.assert_awaited_with(
+                    SetOrientationRequest(
+                        orientation=HIDOrientationType.LANDSCAPE_LEFT.value,
+                        confirm=True,
+                    )
+                )
+
+    async def test_confirmed_set_without_a_confirmation_is_not_a_success(
+        self,
+    ) -> None:
+        # A companion that predates confirmation ignores `confirm`, answers without
+        # waiting, and leaves the confirmation unspecified. 99 stands for a value
+        # this client does not recognize.
+        for confirmation in [POSTURE_CONFIRMATION_UNSPECIFIED, 99]:
+            with self.subTest(confirmation=confirmation):
+                self.client.stub.set_orientation.return_value = SetOrientationResponse(
+                    confirmation=confirmation
+                )
+                with self.assertRaises(IdbException):
+                    await self.client.set_orientation_confirmed(
+                        HIDOrientationType.PORTRAIT
+                    )

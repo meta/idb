@@ -30,6 +30,7 @@ from typing import Any
 
 import idb.common.plugin as plugin
 from grpclib.client import Channel
+from grpclib.const import Status
 from grpclib.exceptions import GRPCError, ProtocolError, StreamTerminatedError
 from idb.common.constants import TESTS_POLL_INTERVAL
 from idb.common.file import drain_to_file, generate_file_chunks
@@ -94,6 +95,7 @@ from idb.common.types import (
     LoggingMetadata,
     OnlyFilter,
     Permission,
+    PostureConfirmation,
     ProfileKind,
     ProfileResult,
     ProfileTarget,
@@ -161,6 +163,9 @@ from idb.grpc.idb_pb2 import (
     OpenUrlRequest,
     Payload,
     PhotosClearRequest,
+    POSTURE_CONFIRMATION_APPLIED,
+    POSTURE_CONFIRMATION_UNOBSERVABLE,
+    POSTURE_CONFIRMATION_UNSPECIFIED,
     PullRequest,
     PushRequest,
     RecordRequest,
@@ -168,6 +173,7 @@ from idb.grpc.idb_pb2 import (
     RevokeRequest,
     RmRequest,
     SendNotificationRequest,
+    SetHingeAngleRequest,
     SetLocationRequest,
     SetOrientationRequest,
     SettingRequest,
@@ -298,6 +304,26 @@ def _quiescence_event_from_grpc(
 def _idb_exception(error: GRPCError) -> IdbException:
     retry = error.details if isinstance(error.details, RetryVerdict) else None
     return IdbException(error.message, retry=retry)  # noqa B306
+
+
+_POSTURE_CONFIRMATIONS: dict[int, PostureConfirmation] = {
+    POSTURE_CONFIRMATION_APPLIED: PostureConfirmation.APPLIED,
+    POSTURE_CONFIRMATION_UNOBSERVABLE: PostureConfirmation.UNOBSERVABLE,
+}
+
+
+def _posture_confirmation(confirmation: int) -> PostureConfirmation:
+    if confirmation == POSTURE_CONFIRMATION_UNSPECIFIED:
+        raise IdbException(
+            "idb_companion changed the posture without confirming it; "
+            "update idb_companion to a version that confirms posture changes"
+        )
+    try:
+        return _POSTURE_CONFIRMATIONS[confirmation]
+    except KeyError as error:
+        raise IdbException(
+            f"Unrecognized posture confirmation: {confirmation}"
+        ) from error
 
 
 def log_and_handle_exceptions(grpc_method_name: str):  # pyre-ignore
@@ -1500,6 +1526,15 @@ class Client(ClientBase):
             SetOrientationRequest(orientation=orientation.value)
         )
 
+    @log_and_handle_exceptions("set_orientation")
+    async def set_orientation_confirmed(
+        self, orientation: HIDOrientationType
+    ) -> PostureConfirmation:
+        response = await self.stub.set_orientation(
+            SetOrientationRequest(orientation=orientation.value, confirm=True)
+        )
+        return _posture_confirmation(response.confirmation)
+
     @log_and_handle_exceptions("hid")
     async def rotate(self, orientation: HIDOrientationType) -> None:
         await self.send_events(rotate_to_events(orientation))
@@ -1512,6 +1547,21 @@ class Client(ClientBase):
     @log_and_handle_exceptions("hid")
     async def set_hinge_angle(self, angle: float) -> None:
         await self.send_events([HIDHinge(angle=angle)])
+
+    @log_and_handle_exceptions("set_hinge_angle")
+    async def set_hinge_angle_confirmed(self, angle: float) -> PostureConfirmation:
+        try:
+            response = await self.stub.set_hinge_angle(
+                SetHingeAngleRequest(angle=angle, confirm=True)
+            )
+        except GRPCError as error:
+            if error.status != Status.UNIMPLEMENTED:
+                raise
+            raise IdbException(
+                "idb_companion does not implement set_hinge_angle; "
+                "update idb_companion to a version that confirms posture changes"
+            ) from error
+        return _posture_confirmation(response.confirmation)
 
     @log_and_handle_exceptions("hid")
     async def shake(self) -> None:
