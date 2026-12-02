@@ -19,8 +19,7 @@ public struct DeviceVideoStreamCommands: VideoStreamCommands {
   // MARK: - Async
 
   public func create(configuration: VideoStreamConfiguration, to consumer: any DataConsumer) async throws -> any VideoStreamOperation {
-    let session = try await DeviceVideo.captureSession(for: device)
-    let stream = try DeviceVideoStream(session: session, configuration: configuration, logger: device.logger)
+    let stream = try await DeviceVideo.createStream(for: device, configuration: configuration)
     try await stream.startStreaming(consumer)
     return stream
   }

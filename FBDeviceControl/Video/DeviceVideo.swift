@@ -132,7 +132,13 @@ public final class DeviceVideo {
     }
   }
 
-  private static func findCaptureDevice(for device: Device) async throws -> AVCaptureDevice {
+  private struct CaptureTarget: Sendable {
+    let udid: String
+    let description: String
+    let logger: any ControlCoreLogger
+  }
+
+  private static func findCaptureDevice(for device: CaptureTarget, isolation: isolated (any Actor)? = #isolation) async throws -> AVCaptureDevice {
     let discovery = screenCaptureDiscovery()
     if let captureDevice = AVCaptureDevice(uniqueID: device.udid) {
       return captureDevice
@@ -160,7 +166,7 @@ public final class DeviceVideo {
       }
       if Date() >= deadline {
         throw DeviceVideoError.timedOutWaitingForCaptureDevice(
-          timeout: timeout, deviceDescription: "\(device)", screenDevices: candidates.map { "\($0.localizedName) (\($0.uniqueID))" },
+          timeout: timeout, deviceDescription: device.description, screenDevices: candidates.map { "\($0.localizedName) (\($0.uniqueID))" },
           discoveryDetail: coreDeviceFailure ?? identity.nameAmbiguity)
       }
       try await Task.sleep(nanoseconds: 100_000_000)
@@ -168,6 +174,22 @@ public final class DeviceVideo {
   }
 
   public static func captureSession(for device: Device) async throws -> AVCaptureSession {
+    let target = CaptureTarget(udid: device.udid, description: "\(device)", logger: device.logger)
+    return try await captureSession(for: target)
+  }
+
+  static func createStream(for device: Device, configuration: VideoStreamConfiguration) async throws -> DeviceVideoStream {
+    let target = CaptureTarget(udid: device.udid, description: "\(device)", logger: device.logger)
+    return try await createStream(for: target, configuration: configuration)
+  }
+
+  @MainActor
+  private static func createStream(for target: CaptureTarget, configuration: VideoStreamConfiguration) async throws -> DeviceVideoStream {
+    let session = try await captureSession(for: target)
+    return try DeviceVideoStream(session: session, configuration: configuration, logger: target.logger)
+  }
+
+  private static func captureSession(for device: CaptureTarget, isolation: isolated (any Actor)? = #isolation) async throws -> AVCaptureSession {
     try allowAccessToScreenCaptureDevices()
     let captureDevice = try await findCaptureDevice(for: device)
     let deviceInput = try AVCaptureDeviceInput(device: captureDevice)

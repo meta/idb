@@ -39,6 +39,8 @@ enum DeviceVideoStreamError: Error, LocalizedError {
 /// Streams a physical device's screen: an `AVCaptureSession` on the device's screen-capture input
 /// delivers samples in the requested `DeviceCaptureFormat` — the device encodes JPEG and H.264
 /// itself — and the format's `EncodedFrameWriter` frames them for the consumer.
+/// Capture session and output configuration finish before this owner is published;
+/// setup retains no actor-side reference that can configure them concurrently.
 ///
 /// @unchecked Sendable: frame delivery is confined to `writeQueue` (the AVCapture delegate queue),
 /// which is the only place `frameWriter` and `hasLoggedFirstSample` are touched. `consumer` is
