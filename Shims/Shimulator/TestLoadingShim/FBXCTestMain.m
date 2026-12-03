@@ -165,20 +165,10 @@ BOOL FBXCTestMain(void)
   }
   void (*XCTestMain)(XCTestConfiguration *) = (void (*)(XCTestConfiguration *))FBRetrieveXCTestSymbol("_XCTestMain");
   FBDeployBlockWhenAppLoads(^{
-    // XCTestMain runs the tests and never returns. Run from a block that CFRunLoopPerformBlock queued
-    // during launch, the tests would run inside that pass of the main run loop, and in an app started
-    // that way no AppKit animation ends. A one-shot timer runs it on a later pass.
-    CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault,
-      CFAbsoluteTimeGetCurrent(),
-      0,
-      0,
-      0, ^(CFRunLoopTimerRef started) {
-        // XCTestMain never returns, so the run loop never gets to invalidate this one-shot timer itself.
-        CFRunLoopTimerInvalidate(started);
+    CFRunLoopPerformBlock([NSRunLoop mainRunLoop].getCFRunLoop,
+      kCFRunLoopCommonModes, ^{
         XCTestMain(configuration);
       });
-    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
-    CFRelease(timer);
   });
   return YES;
 }
