@@ -1180,12 +1180,14 @@ private final class AccessibilityRequest {
   fileprivate func FBAXBridgeWriteArgumentError(request: BridgeAXWriteRequest) -> BridgeAXFailure? {
     // Only a fetched attribute can be asserted on: the host built the assertion from a node it read, so a
     // key this request does not fetch cannot have come from there.
-    guard let assertKey = request.assertion?.key.rawValue,
-      !FBAXBridgeFetchList(attributes: request.attributes, displayID: request.displayID).contains(assertKey)
-    else {
-      return nil
+    let fetchList = FBAXBridgeFetchList(attributes: request.attributes, displayID: request.displayID)
+    for assertion in request.allAssertions {
+      let assertKey = assertion.key.rawValue
+      if !fetchList.contains(assertKey) {
+        return FBAXBridgeUnassertableKeyResponse(assertKey)
+      }
     }
-    return FBAXBridgeUnassertableKeyResponse(assertKey)
+    return nil
   }
 
   fileprivate func FBAXBridgeUnassertableKeyResponse(_ key: String) -> BridgeAXFailure {
@@ -1193,16 +1195,15 @@ private final class AccessibilityRequest {
   }
 
   // Between the host's read and this hit-test the element under the point can have changed (occlusion, a
-  // non-rectangular element, a screen that moved on). Checking one attribute of what is actually there is
-  // what stops the action landing somewhere else.
+  // non-rectangular element, a screen that moved on). Checking one or more attributes of what is actually
+  // there is what stops the action landing somewhere else.
   fileprivate func FBAXBridgeResolveWriteTarget(
     client: FBAXClient,
     request: BridgeAXWriteRequest,
     element: inout FBAXElement?,
     pid: inout pid_t
   ) throws -> FBAXWriteOutcome? {
-    let assertKey = request.assertion?.key.rawValue
-    let assertValue = request.assertion?.value
+    let assertions = request.allAssertions
 
     FBAXBridgeCountRoundTrip()
     let hit = try FBAXBridgeHitTest(
@@ -1228,9 +1229,13 @@ private final class AccessibilityRequest {
     }
     pid = hit.owningProcessIdentifier
 
-    if let assertKey {
+    if !assertions.isEmpty {
+      var keys: [String] = []
+      for assertion in assertions where !keys.contains(assertion.key.rawValue) {
+        keys.append(assertion.key.rawValue)
+      }
       FBAXBridgeCountRoundTrip()
-      let read = try client.readAttributes([assertKey], of: hitElement)
+      let read = try client.readAttributes(keys, of: hitElement)
       switch read.status {
       case FBAXReadStatus.read:
         break
@@ -1243,21 +1248,24 @@ private final class AccessibilityRequest {
       case FBAXReadStatus.failed:
         fallthrough
       @unknown default:
-        return FBAXWriteOutcome.failed("could not read \(assertKey) to check the assertion", axError: read.axError)
+        return FBAXWriteOutcome.failed("could not read \(keys.joined(separator: ", ")) to check the assertion", axError: read.axError)
       }
-      let actual = try FBAXBridgeJSONSafeValue(
-        client: client,
-        value: read.attributes?[assertKey],
-        key: assertKey
-      )
-      let matches = try FBAXBridgeAttributeMatches(
-        client: client,
-        actual: actual,
-        expected: assertValue ?? ""
-      )
-      if !matches {
-        let description = try client.description(ofValue: actual)
-        return unsafe FBAXWriteOutcome.assertionFailed(String(format: "the element at (%.1f, %.1f) has %@ %@, expected %@", request.x, request.y, assertKey, description.value ?? "(null)", assertValue ?? ""))
+      for assertion in assertions {
+        let assertKey = assertion.key.rawValue
+        let actual = try FBAXBridgeJSONSafeValue(
+          client: client,
+          value: read.attributes?[assertKey],
+          key: assertKey
+        )
+        let matches = try FBAXBridgeAttributeMatches(
+          client: client,
+          actual: actual,
+          expected: assertion.value
+        )
+        if !matches {
+          let description = try client.description(ofValue: actual)
+          return unsafe FBAXWriteOutcome.assertionFailed(String(format: "the element at (%.1f, %.1f) has %@ %@, expected %@", request.x, request.y, assertKey, description.value ?? "(null)", assertion.value))
+        }
       }
     }
 

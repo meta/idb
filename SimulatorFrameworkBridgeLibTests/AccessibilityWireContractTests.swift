@@ -105,8 +105,11 @@ final class AccessibilityWireContractTests: XCTestCase {
       traversal: traversal, automationMode: nil, clientType: .noClient)
   }
 
-  private func press(assertion: BridgeAXWriteAssertion? = nil) -> BridgeAXRequest {
-    .write(BridgeAXWriteRequest(kind: .perform(.press), x: 200, y: 711, pid: nil, assertion: assertion))
+  private func press(
+    assertion: BridgeAXWriteAssertion? = nil,
+    extraAssertion: BridgeAXWriteAssertion? = nil
+  ) -> BridgeAXRequest {
+    .write(BridgeAXWriteRequest(kind: .perform(.press), x: 200, y: 711, pid: nil, assertion: assertion, extraAssertion: extraAssertion))
   }
 
   private func seedHitElement(_ attributes: [String: Any]) {
@@ -376,6 +379,44 @@ final class AccessibilityWireContractTests: XCTestCase {
       BridgeAXFailure(
         message: "the element at (200.0, 711.0) has XC_kAXXCAttributeLabel Wi-Fi, expected General", kind: .assertionFailed,
         effect: BridgeAXWire.Effect.none))
+  }
+
+  func testAnExtraAssertionIsCheckedAlongsideThePrimaryAssertion() throws {
+    let request = press(
+      assertion: BridgeAXWriteAssertion(key: .label, value: "7"),
+      extraAssertion: BridgeAXWriteAssertion(key: .automationType, value: "20")
+    )
+
+    seedHitElement([
+      BridgeAXWire.Node.label.rawValue: "7",
+      BridgeAXWire.Node.automationType.rawValue: NSNumber(value: 0),
+    ])
+    XCTAssertEqual(
+      try failure(answer(request, as: BridgeAXWriteResponse.self)),
+      BridgeAXFailure(
+        message: "the element at (200.0, 711.0) has XC_kAXXCAttributeAutomationType 0, expected 20", kind: .assertionFailed,
+        effect: BridgeAXWire.Effect.none))
+    XCTAssertEqual(runtime.performCount, 0)
+    XCTAssertEqual(
+      runtime.lastReadAttributes,
+      [BridgeAXWire.Node.label.rawValue, BridgeAXWire.Node.automationType.rawValue])
+
+    seedHitElement([
+      BridgeAXWire.Node.label.rawValue: "7",
+      BridgeAXWire.Node.automationType.rawValue: NSNumber(value: 20),
+    ])
+    XCTAssertEqual(try success(answer(request, as: BridgeAXWriteResponse.self)), .written(pid: kAppPid))
+    XCTAssertEqual(runtime.performCount, 1)
+
+    let hitCountBefore = runtime.hitTestCount
+    let unassertable = press(
+      assertion: BridgeAXWriteAssertion(key: .label, value: "7"),
+      extraAssertion: BridgeAXWriteAssertion(key: .isVisible, value: "1")
+    )
+    XCTAssertEqual(
+      try failure(answer(unassertable, as: BridgeAXWriteResponse.self)),
+      BridgeAXFailure(message: "XC_kAXXCAttributeIsVisible is not an attribute a write can assert on", kind: .badRequest))
+    XCTAssertEqual(runtime.hitTestCount, hitCountBefore)
   }
 
   func testAnUnresolvedFrontmostApplicationIsItsOwnKind() throws {

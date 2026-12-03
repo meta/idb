@@ -221,6 +221,19 @@ struct AXWireContractTests {
       try wireAction(transportRequest)
         == #"{"write":{"request":{"assertion":{"key":"XC_kAXXCAttributeLabel","value":"General"},"kind":{"perform":{"action":"press"}},"pid":4321,"x":201,"y":406}}}"#
     )
+
+    let withExtra = AXBridgeWriteRequest(
+      kind: .perform(.press),
+      x: 201,
+      y: 406,
+      pid: 4321,
+      assertion: AXBridgeWriteAssertion(key: .label, value: "7"),
+      extraAssertion: AXBridgeWriteAssertion(key: .automationType, value: "20")
+    )
+    #expect(
+      try wireAction(.write(withExtra))
+        == #"{"write":{"request":{"assertion":{"key":"XC_kAXXCAttributeLabel","value":"7"},"extraAssertion":{"key":"XC_kAXXCAttributeAutomationType","value":"20"},"kind":{"perform":{"action":"press"}},"pid":4321,"x":201,"y":406}}}"#
+    )
   }
 
   @Test
