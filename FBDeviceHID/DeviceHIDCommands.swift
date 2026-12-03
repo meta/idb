@@ -93,16 +93,32 @@ public final class DeviceHIDCommands: Sendable {
     }
   }
 
-  /// Pulling the next sample acknowledges the previous local send. UP joins retirement.
-  /// Healthy contact age and sample count are unbounded; no result is a remote UP acknowledgment.
-  public func liveTouch<S: AsyncSequence & Sendable>(events: S) async throws where S.Element == DeviceHIDLiveEvent {
+  /// Checks the qualified live-input runtime and geometry without submitting input.
+  public func checkLiveInput(coordinates: DeviceHIDLiveCoordinates) async throws {
     let (id, udid) = try admit()
     defer { retire(id) }
     try await withTaskCancellationHandler {
       try Task.checkCancellation()
       try await checkRuntime()
       try state.sync { try $0.checkAdmission(id) }
-      let prepared = try await prepareLive(udid)
+      _ = try await prepareLive(udid).using(coordinates)
+      try Task.checkCancellation()
+      try state.sync { try $0.checkAdmission(id) }
+    } onCancel: {
+      self.cancel(id)
+    }
+  }
+
+  /// Pulling the next sample acknowledges the previous local send. UP joins retirement.
+  /// Healthy contact age and sample count are unbounded; no result is a remote UP acknowledgment.
+  public func liveTouch<S: AsyncSequence & Sendable>(events: S, coordinates: DeviceHIDLiveCoordinates = .displayPoints) async throws where S.Element == DeviceHIDLiveEvent {
+    let (id, udid) = try admit()
+    defer { retire(id) }
+    try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      try await checkRuntime()
+      try state.sync { try $0.checkAdmission(id) }
+      let prepared = try await prepareLive(udid).using(coordinates)
       try Task.checkCancellation()
       try state.sync { try $0.checkAdmission(id) }
       let operation = DeviceHIDOperation(

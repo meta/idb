@@ -43,6 +43,163 @@ struct DeviceHIDDisplayObservationTests {
     return (prepared, native)
   }
 
+  @Test func liveInputPreflightDoesNotConstructOrSubmitNativeInput() async throws {
+    let device = DeviceHIDRetentionTests.makeInertDevice()
+    let fixture = LiveHIDFixture(initial: Self.baseline)
+    let command = DeviceHIDCommands(
+      device: device, checkRuntime: {},
+      makeTransport: { _ in
+        Issue.record("Preflight constructed native transport")
+        return fixture.transport
+      },
+      prepareLive: { _ in Self.prepared(fixture) })
+    try await command.checkLiveInput(coordinates: .normalized(expectedPixels: CGSize(width: 400, height: 800)))
+    #expect(fixture.events.count("start") == 0)
+    #expect(fixture.events.count("factory") == 0)
+  }
+
+  @Test(arguments: [1.5, 2.0, 3.0])
+  func normalizedCoordinatesUsePreparedGeometry(_ scale: Double) async throws {
+    var snapshot = Self.baseline
+    snapshot.displays[0].pointScale = scale
+    let fixture = LiveHIDFixture(initial: snapshot)
+    let prepared = fixture.preparation(snapshot: snapshot) {
+      CGPoint(x: $0.x * scale / 400, y: $0.y * scale / 800)
+    }
+    let device = DeviceHIDRetentionTests.makeInertDevice()
+    let command = DeviceHIDCommands(
+      device: device, checkRuntime: {}, makeTransport: { _ in fixture.transport },
+      prepareLive: { _ in prepared })
+    let samples = LiveSamples(events: [.down(x: 0.25, y: 0.75), .move(x: 1, y: 1), .up(x: 1, y: 1)])
+    let run = fixture.task("public") {
+      try await command.liveTouch(events: samples, coordinates: .normalized(expectedPixels: CGSize(width: 400, height: 800)))
+    }
+    try await fixture.withTask(run) {
+      try await run.value
+      #expect(samples.pulls.wrappedValue == 3)
+      let edge = CGPoint(x: CGFloat(399.0 / 400.0), y: CGFloat(799.0 / 800.0))
+      let expected: [CGPoint] = [CGPoint(x: 0.25, y: 0.75), edge, edge]
+      #expect(fixture.native.state.wrappedValue.points == expected)
+      await fixture.expectRetired()
+    }
+  }
+
+  @Test(arguments: [
+    (CGSize(width: 1179, height: 2556), CGSize(width: 1180, height: 2556)),
+    (CGSize(width: 1178, height: 2555), CGSize(width: 1178, height: 2556)),
+    (CGSize(width: 1179, height: 2555), CGSize(width: 1180, height: 2556)),
+  ])
+  func normalizedParityUsesNativeEdges(_ native: CGSize, _ frame: CGSize) async throws {
+    var snapshot = Self.baseline
+    snapshot.displays[0].bounds.size = native
+    snapshot.displays[0].nativeSize = native
+    snapshot.displays[0].pointScale = 3
+    let fixture = LiveHIDFixture(initial: snapshot)
+    let prepared = fixture.preparation(snapshot: snapshot) {
+      CGPoint(x: $0.x * 3 / native.width, y: $0.y * 3 / native.height)
+    }
+    let device = DeviceHIDRetentionTests.makeInertDevice()
+    let command = DeviceHIDCommands(
+      device: device, checkRuntime: {}, makeTransport: { _ in fixture.transport }, prepareLive: { _ in prepared })
+    try await command.checkLiveInput(coordinates: .normalized(expectedPixels: frame))
+    #expect(fixture.events.count("factory") == 0)
+    #expect(fixture.events.count("start") == 0)
+    let samples = LiveSamples(events: [.down(x: 0, y: 0), .move(x: 0.5, y: 0.5), .move(x: 1, y: 1), .up(x: 1, y: 1)])
+    let run = fixture.task("public") { try await command.liveTouch(events: samples, coordinates: .normalized(expectedPixels: frame)) }
+    try await fixture.withTask(run) {
+      try await run.value
+      let edge = CGPoint(x: (native.width - 1) / native.width, y: (native.height - 1) / native.height)
+      let expected: [CGPoint] = [.zero, CGPoint(x: 0.5, y: 0.5), edge, edge]
+      #expect(fixture.native.state.wrappedValue.points == expected)
+      await fixture.expectRetired()
+    }
+  }
+
+  @Test func normalizedParityRejectsOtherFrameMismatches() async throws {
+    var snapshot = Self.baseline
+    snapshot.displays[0].bounds.size = CGSize(width: 1179, height: 2555)
+    snapshot.displays[0].nativeSize = snapshot.displays[0].bounds.size
+    let fixture = LiveHIDFixture(initial: snapshot)
+    let prepared = fixture.preparation(snapshot: snapshot) { $0 }
+    for frame in [
+      CGSize(width: 1181, height: 2556), CGSize(width: 1180, height: 2557),
+      CGSize(width: 1178, height: 2556), CGSize(width: 1180, height: 2554),
+      CGSize(width: -1180, height: 2556),
+      CGSize(width: 2556, height: 1180), CGSize(width: 1180.5, height: 2556),
+      CGSize(width: CGFloat.nan, height: 2556), CGSize(width: 1180, height: CGFloat.infinity), .zero,
+    ] {
+      #expect(throws: DeviceHIDError.self) { try prepared.using(.normalized(expectedPixels: frame)) }
+    }
+    let command = DeviceHIDCommands(
+      device: DeviceHIDRetentionTests.makeInertDevice(), checkRuntime: {},
+      makeTransport: { _ in fixture.transport }, prepareLive: { _ in prepared })
+    await #expect(throws: DeviceHIDError.self) {
+      try await command.checkLiveInput(coordinates: .normalized(expectedPixels: CGSize(width: 1181, height: 2556)))
+    }
+    #expect(fixture.events.count("factory") == 0)
+    #expect(fixture.events.count("start") == 0)
+    let even = Self.prepared(LiveHIDFixture(initial: Self.baseline))
+    for frame in [CGSize(width: 401, height: 800), CGSize(width: 400, height: 801)] {
+      #expect(throws: DeviceHIDError.self) { try even.using(.normalized(expectedPixels: frame)) }
+    }
+  }
+
+  @Test func normalizedParityDoesNotRefreshNativeDisplayBasis() async throws {
+    var snapshot = Self.baseline
+    snapshot.displays[0].bounds.size = CGSize(width: 1179, height: 2556)
+    snapshot.displays[0].nativeSize = snapshot.displays[0].bounds.size
+    let fixture = LiveHIDFixture(initial: snapshot)
+    let prepared = try fixture.preparation(snapshot: snapshot) { CGPoint(x: $0.x * 2 / 1179, y: $0.y * 2 / 2556) }
+      .using(.normalized(expectedPixels: CGSize(width: 1180, height: 2556)))
+    let operation = fixture.operation(prepared: prepared)
+    try await fixture.withOperation(operation) { run in
+      try await operation.waitUntilReady()
+      try await operation.sendLive(.down(x: 0.5, y: 0.5))
+      var changed = snapshot
+      changed.displays[0].bounds.size.width = 1180
+      changed.displays[0].nativeSize.width = 1180
+      fixture.emit(changed)
+      fixture.emit(snapshot)
+      let outcome = await run.value
+      #expect(outcome.error != nil)
+      #expect(fixture.events.count("end") == 1)
+      #expect(fixture.native.state.wrappedValue.points.last == CGPoint(x: 0.5, y: 0.5))
+      await fixture.expectRetired()
+    }
+  }
+
+  @Test func normalizedModeRejectsUnknownOrMismatchedFramesAndCoordinates() throws {
+    let fixture = LiveHIDFixture(initial: Self.baseline)
+    let prepared = Self.prepared(fixture)
+    for size in [CGSize.zero, CGSize(width: 800, height: 400), CGSize(width: 399, height: 800), CGSize(width: CGFloat.nan, height: 800)] {
+      #expect(throws: DeviceHIDError.self) { try prepared.using(.normalized(expectedPixels: size)) }
+    }
+    let normalized = try prepared.using(.normalized(expectedPixels: CGSize(width: 400, height: 800)))
+    for point in [CGPoint(x: -0.1, y: 0), CGPoint(x: 1.1, y: 0), CGPoint(x: CGFloat.nan, y: 0), CGPoint(x: 0, y: CGFloat.infinity)] {
+      #expect(throws: DeviceHIDError.self) { try normalized.normalize(point) }
+    }
+    #expect(try prepared.using(.displayPoints).normalize(CGPoint(x: 100, y: 200)) == CGPoint(x: 0.5, y: 0.5))
+  }
+
+  @Test func normalizedContactStillRetiresOnNativeGeometryChange() async throws {
+    let fixture = LiveHIDFixture(initial: Self.baseline)
+    let prepared = try Self.prepared(fixture).using(.normalized(expectedPixels: CGSize(width: 400, height: 800)))
+    let operation = fixture.operation(prepared: prepared)
+    try await fixture.withOperation(operation) { run in
+      try await operation.waitUntilReady()
+      try await operation.sendLive(.down(x: 0.25, y: 0.75))
+      var changed = Self.baseline
+      changed.displays[0].pointScale = 3
+      fixture.emit(changed)
+      fixture.emit(Self.baseline)
+      let outcome = await run.value
+      #expect(outcome.error != nil)
+      #expect(fixture.events.count("end") == 1)
+      #expect(fixture.native.state.wrappedValue.points.last == CGPoint(x: 0.25, y: 0.75))
+      await fixture.expectRetired()
+    }
+  }
+
   @Test func sourceWaitsForInitialFrameStartupReturnAndFactory() async throws {
     let device = DeviceHIDRetentionTests.makeInertDevice()
     let native = DeviceHIDFixture(lateFactory: true)
