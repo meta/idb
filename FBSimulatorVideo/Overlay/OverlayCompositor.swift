@@ -71,16 +71,26 @@ final class OverlayCompositor {
     edgeInsets.top + edgeInsets.bottom + edgeInsets.left + edgeInsets.right > 0
   }
 
+  private static let srgbColorSpace: CGColorSpace =
+    CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+  private static func makeContext() -> CIContext {
+    let options: [CIContextOption: Any] = [
+      .cacheIntermediates: false,
+      .workingColorSpace: srgbColorSpace,
+    ]
+    if let device = MTLCreateSystemDefaultDevice() {
+      return CIContext(mtlDevice: device, options: options)
+    }
+    return CIContext(options: options)
+  }
+
   /// Sizes the output for `canvas`, into which a newly mounted source, shown turned by `rotation`, is fitted. The
   /// Core Image context is created once and kept (its GPU pipeline is expensive to build); the pool is remade for the
   /// new size.
   func configure(sourceWidth: Int, sourceHeight: Int, rotation: SimulatorDisplayRotation, canvas: VideoFrameSource, scaleFactor: Double?) {
     if context == nil {
-      if let device = MTLCreateSystemDefaultDevice() {
-        context = CIContext(mtlDevice: device, options: [.cacheIntermediates: false])
-      } else {
-        context = CIContext(options: [.cacheIntermediates: false])
-      }
+      context = Self.makeContext()
     }
     self.rotation = rotation
     let shown = VideoFrameSource(width: sourceWidth, height: sourceHeight, pixelFormat: kCVPixelFormatType_32BGRA).rotated(rotation)
@@ -120,7 +130,12 @@ final class OverlayCompositor {
     guard unsafe CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output) == kCVReturnSuccess, let output else {
       return source
     }
-    context.render(image, to: output)
+    context.render(
+      image,
+      to: output,
+      bounds: CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight),
+      colorSpace: Self.srgbColorSpace
+    )
     return output
   }
 
@@ -131,7 +146,7 @@ final class OverlayCompositor {
     let layout =
       letterboxes ? Layout(width: screenWidth, height: screenHeight, letterboxes: false, overlay: screenOverlay) : frameLayout
     let image = compositedImage(of: source, layout: layout) ?? CIImage(cvPixelBuffer: source)
-    let context = self.context ?? CIContext()
+    let context = self.context ?? Self.makeContext()
     guard let cgImage = context.createCGImage(image, from: image.extent) else {
       throw OverlayCompositorError.failedToCreateCGImage
     }
@@ -174,7 +189,11 @@ final class OverlayCompositor {
     guard let overlay = layout.overlay else {
       return sourceImage
     }
-    return CIImage(cvPixelBuffer: overlay).composited(over: sourceImage)
+    let overlayImage = CIImage(
+      cvPixelBuffer: overlay,
+      options: [.colorSpace: Self.srgbColorSpace]
+    )
+    return overlayImage.composited(over: sourceImage)
   }
 
   /// The image scaled to fit a `width` by `height` frame and centred in it over black, with its origin at zero.

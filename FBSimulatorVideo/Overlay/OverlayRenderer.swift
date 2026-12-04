@@ -354,7 +354,7 @@ public final class OverlayRenderer: @unchecked Sendable {
         height: height,
         bitsPerComponent: 8,
         bytesPerRow: bytesPerRow,
-        space: CGColorSpaceCreateDeviceRGB(),
+        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: bitmapInfo
       )
     else { return }
