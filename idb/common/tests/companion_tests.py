@@ -14,7 +14,6 @@ from unittest import mock
 
 from idb.common.companion import (
     Companion,
-    CompanionReport,
     CompanionServerConfig,
     CompanionSpawnerException,
 )
@@ -48,7 +47,7 @@ class CompanionTests(TestCase):
 
     @asynccontextmanager
     async def _mock_all_the_things(
-        self, report: CompanionReport
+        self, report: dict[str, object]
     ) -> AsyncIterator[AsyncMock]:
         with (
             mock.patch(
@@ -110,6 +109,101 @@ class CompanionTests(TestCase):
                 },
                 **self.exec_mock_common_args,
             )
+
+    async def test_spawn_tcp_server_with_bind_addresses(self) -> None:
+        async with self._mock_all_the_things(
+            {
+                "hostname": "myHost",
+                "grpc_port": 1234,
+                "grpc_bind_addresses": ["127.0.0.1", "::1"],
+            }
+        ) as exec_mock:
+            (_, port, _) = await self.spawner.spawn_tcp_server(
+                config=self.companion_server_config,
+                port=1234,
+                bind_addresses=["127.0.0.1", "::1"],
+            )
+            exec_mock.assert_called_once_with(
+                "idb_path",
+                "--udid",
+                self.udid,
+                "--grpc-port",
+                "1234",
+                "--grpc-bind-address",
+                "127.0.0.1,::1",
+                "--only",
+                "simulator",
+                env=os.environ,
+                **self.exec_mock_common_args,
+            )
+            self.assertEqual(port, 1234)
+
+    async def test_spawn_tcp_server_bind_addresses_match_whatever_their_spelling(
+        self,
+    ) -> None:
+        async with self._mock_all_the_things(
+            {"hostname": "myHost", "grpc_port": 1234, "grpc_bind_addresses": ["::1"]}
+        ):
+            (_, port, _) = await self.spawner.spawn_tcp_server(
+                config=self.companion_server_config,
+                port=1234,
+                bind_addresses=["0:0:0:0:0:0:0:1"],
+            )
+            self.assertEqual(port, 1234)
+
+    async def test_spawn_tcp_server_refuses_companion_not_confirming_bind_addresses(
+        self,
+    ) -> None:
+        # A companion that predates --grpc-bind-address ignores it, listens on
+        # every interface and reports only its port.
+        async with self._mock_all_the_things(
+            {"hostname": "myHost", "grpc_port": 1234}
+        ) as exec_mock:
+            process = exec_mock.return_value
+            process.returncode = None
+            process.wait = AsyncMock(return_value=-15)
+            with self.assertRaisesRegex(
+                CompanionSpawnerException, r".*did not confirm.*127\.0\.0\.1.*"
+            ):
+                await self.spawner.spawn_tcp_server(
+                    config=self.companion_server_config,
+                    port=1234,
+                    bind_addresses=["127.0.0.1", "::1"],
+                )
+            process.terminate.assert_called_once_with()
+            process.wait.assert_called()
+
+    async def test_spawn_tcp_server_refuses_companion_reporting_other_bind_addresses(
+        self,
+    ) -> None:
+        async with self._mock_all_the_things(
+            {"hostname": "myHost", "grpc_port": 1234, "grpc_bind_addresses": ["::"]}
+        ) as exec_mock:
+            process = exec_mock.return_value
+            process.returncode = None
+            process.wait = AsyncMock(return_value=-15)
+            with self.assertRaisesRegex(
+                CompanionSpawnerException, r".*did not confirm.*"
+            ):
+                await self.spawner.spawn_tcp_server(
+                    config=self.companion_server_config,
+                    port=1234,
+                    bind_addresses=["127.0.0.1", "::1"],
+                )
+            process.terminate.assert_called_once_with()
+            process.wait.assert_called()
+
+    async def test_spawn_tcp_server_rejects_empty_bind_addresses(self) -> None:
+        async with self._mock_all_the_things(
+            {"hostname": "myHost", "grpc_port": 1234}
+        ) as exec_mock:
+            with self.assertRaisesRegex(ValueError, r".*bind_addresses.*empty.*"):
+                await self.spawner.spawn_tcp_server(
+                    config=self.companion_server_config,
+                    port=1234,
+                    bind_addresses=[],
+                )
+            exec_mock.assert_not_called()
 
     async def test_spawn_tcp_server_auto_bind(self) -> None:
         async with self._mock_all_the_things(

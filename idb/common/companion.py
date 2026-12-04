@@ -6,6 +6,7 @@
 
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -136,6 +137,22 @@ async def _verify_port_from_spawned_companion(
             f"stderr: {get_last_n_lines(log_file_path, 30)}"
         )
     return extracted_port
+
+
+def _confirms_bind_addresses(
+    report: CompanionReport,
+    requested: Sequence[ipaddress.IPv4Address | ipaddress.IPv6Address],
+) -> bool:
+    """Whether the companion reports listening on exactly the requested addresses, in order."""
+    reported = report.get("grpc_bind_addresses")
+    if not isinstance(reported, list):
+        return False
+    try:
+        return [ipaddress.ip_address(address) for address in reported] == list(
+            requested
+        )
+    except ValueError:
+        return False
 
 
 async def _extract_domain_sock_from_spawned_companion(
@@ -304,7 +321,24 @@ class Companion(CompanionBase):
         swift_port: int | None = None,
         tls_cert_path: str | None = None,
         debug_port: int | None = None,
+        bind_addresses: Sequence[str] | None = None,
     ) -> tuple[asyncio.subprocess.Process, int, int | None]:
+        """Spawns a companion serving gRPC over TCP on `port` (0 or None: any free port).
+
+        `bind_addresses` are IP addresses for it to listen on, each at that port, in place of
+        every interface. Several addresses need a fixed nonzero `port`, or the companion
+        refuses to start. They must be a non-empty sequence of IP address literals, or
+        `ValueError` is raised before anything is spawned. The companion must report
+        listening on exactly those addresses; one that does not, such as a companion that
+        predates `--grpc-bind-address` and listens on every interface instead, is stopped
+        and `CompanionSpawnerException` is raised."""
+        requested_bind_addresses = None
+        if bind_addresses is not None:
+            if len(bind_addresses) == 0:
+                raise ValueError("bind_addresses must not be empty")
+            requested_bind_addresses = [
+                ipaddress.ip_address(address) for address in bind_addresses
+            ]
         port_env_variables: dict[str, str] = {}
         if swift_port is not None:
             port_env_variables["IDB_SWIFT_COMPANION_PORT"] = str(swift_port)
@@ -312,6 +346,8 @@ class Companion(CompanionBase):
         bind_arguments = ["--grpc-port", str(port) if port is not None else "0"]
         if debug_port is not None:
             bind_arguments.extend(["--debug-port", str(debug_port)])
+        if bind_addresses is not None:
+            bind_arguments.extend(["--grpc-bind-address", ",".join(bind_addresses)])
         if tls_cert_path is not None:
             bind_arguments.extend(["--tls-cert-path", tls_cert_path])
         (process, log_file_path) = await self._spawn_server(
@@ -326,6 +362,20 @@ class Companion(CompanionBase):
         extracted_port = await _verify_port_from_spawned_companion(
             companion_report, "grpc_port", log_file_path, port
         )
+        if requested_bind_addresses is not None and not _confirms_bind_addresses(
+            companion_report, requested_bind_addresses
+        ):
+            await _terminate_process(
+                process, DEFAULT_COMPANION_TEARDOWN_TIMEOUT, self._logger
+            )
+            await process.wait()
+            raise CompanionSpawnerException(
+                f"Failed to spawn companion, it did not confirm listening on "
+                f"{', '.join(bind_addresses or [])} "
+                f"(reported grpc_bind_addresses: "
+                f"{companion_report.get('grpc_bind_addresses')}) "
+                f"stderr: {get_last_n_lines(log_file_path, 30)}"
+            )
 
         extracted_swift_port: int | None = None
         if swift_port:
