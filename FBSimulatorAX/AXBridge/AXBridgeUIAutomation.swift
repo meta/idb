@@ -337,7 +337,7 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
           return AccessibilitySearchResult(match: nil, diagnostics: AccessibilitySearchDiagnostics(readError: error.localizedDescription))
         case .elementNotFound, .elementNotOnScreen, .frameUnavailable, .noElementAtPoint,
           .timedOut, .markerRequired, .pointOrMarkerRequired, .invalidPollInterval,
-          .operationUnsupported, .valueMismatch, .elementMoved, .writeUnconfirmed, .traversalCannotAnswer,
+          .operationUnsupported, .valueMismatch, .elementMoved, .elementAmbiguous, .writeUnconfirmed, .traversalCannotAnswer,
           .clientNeedsTranslatorVocabulary:
           throw error
         }
@@ -655,7 +655,8 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
       y: Double(point.y),
       pid: target.pid,
       assertion: target.assertion,
-      displayID: display?.accessibilityID
+      displayID: display?.accessibilityID,
+      extraAssertion: target.extraAssertion
     )
     let response: BridgeAXAnswer
     do {
