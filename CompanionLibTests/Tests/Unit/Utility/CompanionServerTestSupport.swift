@@ -30,6 +30,13 @@ final class TargetSetDouble: TargetSet {
   func target(withUDID udid: String) -> (any TargetInfo)? { targets[udid] }
 }
 
+/// What a companion server reports once it is listening.
+struct CompanionServerReport: Sendable {
+  let port: Int
+  /// `grpc_bind_addresses`: the address of every listening socket, reported only with `--grpc-bind-address`.
+  let bindAddresses: [String]?
+}
+
 struct CompanionTestSession {
   let client: Idb_CompanionService.Client<HTTP2ClientTransport.Posix>
   let task: Task<Void, Error>
@@ -44,12 +51,12 @@ func withCompanionTestSession(
   idleShutdownTime: TimeInterval? = nil,
   _ body: (CompanionTestSession) async throws -> Void
 ) async throws {
-  let started = AsyncEvent<Int>()
+  let started = AsyncEvent<CompanionServerReport>()
   let stopped = AsyncEvent<Bool>()
   let task = try startCompanionServer(
     udid, makingTargetSets: makers, logger: logger, idleShutdownTime: idleShutdownTime, started: started, stopped: stopped)
   defer { task.cancel() }
-  let port = try await started.wait(timeout: 10, waitingFor: "companion server startup")
+  let port = try await started.wait(timeout: 10, waitingFor: "companion server startup").port
   try #require(port > 0)
   let transport = try HTTP2ClientTransport.Posix(
     target: .ipv6(address: "::1", port: port), transportSecurity: .plaintext)
@@ -75,25 +82,62 @@ func withCompanionTestSession(
   try connectionResult.get()
 }
 
+/// Runs a companion server started with `arguments` (keyed as `UserDefaults` reads them, e.g. `-grpc-port`, which
+/// defaults to `0`) and passes its startup report to `body`. Unlike `withCompanionTestSession` it makes no client, so
+/// it serves tests about where the server listens.
+@MainActor
+func withCompanionServer(
+  _ udid: String,
+  makingTargetSets makers: sending [TargetSetMaker],
+  logger: IDBLogger,
+  arguments: [String: String],
+  _ body: (CompanionServerReport) async throws -> Void
+) async throws {
+  let started = AsyncEvent<CompanionServerReport>()
+  let stopped = AsyncEvent<Bool>()
+  let task = try startCompanionServer(
+    udid, makingTargetSets: makers, logger: logger, idleShutdownTime: nil, arguments: arguments, started: started,
+    stopped: stopped)
+  defer { task.cancel() }
+  let report = try await started.wait(timeout: 10, waitingFor: "companion server startup")
+  let result: Result<Void, Error>
+  do {
+    try await body(report)
+    result = .success(())
+  } catch {
+    result = .failure(error)
+  }
+  task.cancel()
+  _ = try await stopped.wait(timeout: 10, waitingFor: "companion session shutdown")
+  _ = await task.result
+  try result.get()
+}
+
 /// The server runs off the main actor, so the makers and user defaults are handed to it, not shared.
 private func startCompanionServer(
   _ udid: String,
   makingTargetSets makers: sending [TargetSetMaker],
   logger: IDBLogger,
   idleShutdownTime: TimeInterval?,
-  started: AsyncEvent<Int>,
+  arguments: [String: String] = [:],
+  started: AsyncEvent<CompanionServerReport>,
   stopped: AsyncEvent<Bool>
 ) throws -> Task<Void, Error> {
   let defaults = try #require(UserDefaults(suiteName: "CompanionTestSession.\(UUID().uuidString)"))
   defaults.set("0", forKey: "-grpc-port")
   if let idleShutdownTime { defaults.set(String(idleShutdownTime), forKey: "-idle-shutdown-time") }
+  for (key, value) in arguments { defaults.set(value, forKey: key) }
   return Task {
     defer { stopped.happen(true) }
     do {
       try await CompanionServerSession.run(
         udid, userDefaults: defaults, makingTargetSets: makers,
         logger: logger, reporter: EmptyEventReporter.shared,
-        onStarted: { started.happen($0["grpc_port"] as? Int ?? -1) })
+        onStarted: {
+          started.happen(
+            CompanionServerReport(
+              port: $0["grpc_port"] as? Int ?? -1, bindAddresses: $0["grpc_bind_addresses"] as? [String]))
+        })
     } catch {
       started.fail(error)
       throw error

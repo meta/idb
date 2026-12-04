@@ -260,6 +260,70 @@ struct IDBTransientTests {
   }
 
   @Test
+  func tcpListensOnIPv6WildcardWithoutBindAddress() throws {
+    let addresses = try GRPCConnectionTarget.tcpPort(port: 9999).listenAddresses(bindAddress: nil)
+    #expect(addresses.map(\.ipv6?.host) == ["::"])
+    #expect(addresses.map(\.ipv6?.port) == [9999])
+  }
+
+  @Test
+  func tcpListensOnEachBindAddressAtTheSamePort() throws {
+    let addresses = try GRPCConnectionTarget.tcpPort(port: 9999).listenAddresses(bindAddress: "127.0.0.1, ::1")
+    #expect(addresses.map(\.ipv4?.host) == ["127.0.0.1", nil])
+    #expect(addresses.map(\.ipv6?.host) == [nil, "::1"])
+    #expect(addresses.map { $0.ipv4?.port ?? $0.ipv6?.port } == [9999, 9999])
+  }
+
+  @Test(arguments: ["localhost", "", "127.0.0.1,", "::1,,127.0.0.1", "300.0.0.1"])
+  func tcpRejectsBindAddressThatIsNotAnIPAddress(_ bindAddress: String) {
+    #expect(throws: GRPCBindAddressError.self) {
+      try GRPCConnectionTarget.tcpPort(port: 9999).listenAddresses(bindAddress: bindAddress)
+    }
+  }
+
+  @Test
+  func ephemeralPortListensOnOneBindAddress() throws {
+    let addresses = try GRPCConnectionTarget.tcpPort(port: 0).listenAddresses(bindAddress: "::1")
+    #expect(addresses.map(\.ipv6?.host) == ["::1"])
+  }
+
+  @Test
+  func ephemeralPortRejectsSeveralBindAddresses() {
+    #expect(throws: GRPCBindAddressError.self) {
+      try GRPCConnectionTarget.tcpPort(port: 0).listenAddresses(bindAddress: "127.0.0.1,::1")
+    }
+  }
+
+  @Test
+  func unixDomainSocketListensOnItsPath() throws {
+    let addresses = try GRPCConnectionTarget.unixDomainSocket("/tmp/s").listenAddresses(bindAddress: nil)
+    #expect(addresses.map(\.unixDomainSocket?.path) == ["/tmp/s"])
+  }
+
+  @Test
+  func unixDomainSocketRejectsBindAddress() {
+    #expect(throws: GRPCBindAddressError.self) {
+      try GRPCConnectionTarget.unixDomainSocket("/tmp/s").listenAddresses(bindAddress: "::1")
+    }
+  }
+
+  @Test
+  func outputDescriptionReportsEveryListeningAddressGivenABindAddress() throws {
+    let description = try GRPCConnectionTarget.tcpPort(port: 9999).outputDescription(
+      for: [.ipv4(host: "127.0.0.1", port: 9999), .ipv6(host: "::1", port: 9999)], bindAddressGiven: true)
+    #expect(description["grpc_bind_addresses"] as? [String] == ["127.0.0.1", "::1"])
+    #expect(description["grpc_port"] as? Int == 9999)
+  }
+
+  @Test
+  func outputDescriptionReportsNoBindAddressesWithoutABindAddress() throws {
+    let description = try GRPCConnectionTarget.tcpPort(port: 9999).outputDescription(
+      for: [.ipv6(host: "::", port: 9999)], bindAddressGiven: false)
+    #expect(description["grpc_bind_addresses"] == nil)
+    #expect(description["grpc_port"] as? Int == 9999)
+  }
+
+  @Test
   func outputDescriptionThrowsForMismatchedAddress() {
     let target = GRPCConnectionTarget.tcpPort(port: 8080)
     do {

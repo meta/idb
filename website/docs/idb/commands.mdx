@@ -665,6 +665,7 @@ There are a number of additional switches for altering companion behaviour. Thes
 |----------|-------------|---------|
 | `--udid UDID` | Specify the target device / simulator. `mac` runs a companion for the host itself, `only` for the sole target available | |
 | `--grpc-port PORT` | The TCP port to start the `gRPC` Server on | `10882` |
+| `--grpc-bind-address ADDRESS[,ADDRESS]` | Comma-separated IP addresses the TCP `gRPC` Server listens on, each at `--grpc-port`. Use `127.0.0.1,::1` to accept loopback connections only: a socket on `::1` does not accept IPv4. Several addresses need a fixed `--grpc-port`. The startup report lists the listening addresses in `grpc_bind_addresses` | `::`, every interface, IPv4 included |
 | `--grpc-domain-sock PATH` | Unix domain socket path to serve on. Supersedes `--grpc-port` | Binds TCP |
 | `--tls-cert-path PATH` | Serve over a TLS enabled socket, using this certificate | No TLS |
 | `--log-file-path PATH` | Path to write companion logs to | Will log to `stderr` |

@@ -19,8 +19,13 @@ struct IDBUnixDomainSocketPathWrongType: Error {}
 
 public final class GRPCSwiftServer: @unchecked Sendable {
 
-  private let server: GRPCServer<HTTP2ServerTransport.Posix>
-  private let transport: HTTP2ServerTransport.Posix
+  /// A server for one listening socket. Every listener serves the same service.
+  private struct Listener {
+    let server: GRPCServer<HTTP2ServerTransport.Posix>
+    let transport: HTTP2ServerTransport.Posix
+  }
+
+  private let listeners: [Listener]
   private let logger: IDBLogger
   private let ports: IDBPortsConfiguration
 
@@ -45,7 +50,7 @@ public final class GRPCSwiftServer: @unchecked Sendable {
 
   private let shutdownLock = NSLock()
   private var didInitiateShutdown = false
-  /// The task running `serve()`; cancelling it is the forceful close.
+  /// The task running every listener's `serve()`; cancelling it is the forceful close.
   private var serveTask: Task<Void, any Error>?
 
   /// Invoked synchronously the instant shutdown begins, before the async drain — used to
@@ -63,6 +68,7 @@ public final class GRPCSwiftServer: @unchecked Sendable {
     onShutdownStarted: (@Sendable () -> Void)? = nil
   ) throws {
     let allowedForwardPorts = try ForwardPortMethodHandler.parseAllowedPorts(ports.allowedForwardPorts)
+    let listenAddresses = try ports.swiftServerTarget.listenAddresses(bindAddress: ports.grpcBindAddress)
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 4)
 
     let provider = CompanionServiceProvider(
@@ -80,21 +86,22 @@ public final class GRPCSwiftServer: @unchecked Sendable {
       transportSecurity = .plaintext
     }
 
-    let transport = HTTP2ServerTransport.Posix(
-      address: ports.swiftServerTarget.socketAddress,
-      transportSecurity: transportSecurity,
-      config: .defaults { config in
-        config.rpc.maxRequestPayloadSize = Self.maximumReceiveMessageLength
-        config.http2.targetWindowSize = Self.targetWindowSize
-        config.http2.maxConcurrentStreams = Self.maximumConcurrentStreams
-      },
-      eventLoopGroup: group)
-
-    self.transport = transport
-    self.server = GRPCServer(
-      transport: transport,
-      services: [provider],
-      interceptors: CompanionServiceInterceptors.make(logger: logger))
+    self.listeners = listenAddresses.map { address in
+      let transport = HTTP2ServerTransport.Posix(
+        address: address,
+        transportSecurity: transportSecurity,
+        config: .defaults { config in
+          config.rpc.maxRequestPayloadSize = Self.maximumReceiveMessageLength
+          config.http2.targetWindowSize = Self.targetWindowSize
+          config.http2.maxConcurrentStreams = Self.maximumConcurrentStreams
+        },
+        eventLoopGroup: group)
+      let server = GRPCServer(
+        transport: transport,
+        services: [provider],
+        interceptors: CompanionServiceInterceptors.make(logger: logger))
+      return Listener(server: server, transport: transport)
+    }
     self.ports = ports
     self.logger = logger
     self.onShutdownStarted = onShutdownStarted
@@ -110,14 +117,39 @@ public final class GRPCSwiftServer: @unchecked Sendable {
       logger.info().log("Starting swift server with TLS path \(tlsPath)")
     }
 
-    let server = self.server
-    self.serveTask = Task {
-      try await server.serve()
-    }
+    let serves = listeners.map(\.server).map { server in { @Sendable in try await server.serve() } }
+    let serveTask = Task { try await Self.serveListeners(serves) }
+    self.serveTask = serveTask
 
-    let address = try await transport.listeningAddress
-    logServerStartup(address: address)
-    return try ports.swiftServerTarget.outputDescription(for: address)
+    var addresses: [GRPCNIOTransportCore.SocketAddress] = []
+    do {
+      for listener in listeners {
+        let address = try await listener.transport.listeningAddress
+        logServerStartup(address: address)
+        addresses.append(address)
+      }
+    } catch {
+      // `listeningAddress` says only that a listener is not listening; the serve task has the reason, such as a
+      // failed bind.
+      serveTask.cancel()
+      if case let .failure(serveError) = await serveTask.result, !(serveError is CancellationError) {
+        throw serveError
+      }
+      throw error
+    }
+    return try ports.swiftServerTarget.outputDescription(for: addresses, bindAddressGiven: ports.grpcBindAddress != nil)
+  }
+
+  /// Runs every listener's `serve` until all of them return. The first listener to throw cancels the others, so one
+  /// failed listener stops the server, and its error is the one thrown.
+  static func serveListeners(_ serves: [@Sendable () async throws -> Void]) async throws {
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for serve in serves {
+        group.addTask { try await serve() }
+      }
+      // `next()` rethrows the first child failure, and leaving the group by throwing cancels the other children.
+      while try await group.next() != nil {}
+    }
   }
 
   /// Suspends until the server has stopped serving. If the awaiting task is cancelled
@@ -148,7 +180,9 @@ public final class GRPCSwiftServer: @unchecked Sendable {
 
     guard let serveTask else { return }
     logger.info().log("Shutting down swift server")
-    server.beginGracefulShutdown()
+    for listener in listeners {
+      listener.server.beginGracefulShutdown()
+    }
     let logger = self.logger
     Task {
       try? await Task.sleep(for: Self.gracefulShutdownTimeout)
