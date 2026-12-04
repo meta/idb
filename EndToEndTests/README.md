@@ -14,6 +14,7 @@ The permission test asks for what approving a service actually buys: the app sto
 | `IDB_E2E_COMPANION_PATH` | the `idb_companion` binary, with its `Resources/` directory beside it |
 | `IDB_E2E_RECORDER_PATH` | the built `sim-video` binary |
 | `IDB_E2E_REPL_PATH` | the built `idb-repl` binary, required by the demos that inject Swift |
+| `IDB_AUDIO_RECORDER_FIXTURE_PATH` | optional executable inside `AudioRecorderFixture.app`, used to observe microphone injection; its cases skip when absent |
 | `IDB_E2E_SUITE_CAPABILITY` | optional suite scope and companion readiness: `companion-process`, `accessibility-read`, or `accessibility-interaction` (the default) |
 | `DEVICE_UDID` | the booted simulator to test against |
 | `DEVICE_SET_PATH` | the device set `DEVICE_UDID` lives in |
@@ -22,7 +23,7 @@ The permission test asks for what approving a service actually buys: the app sto
 
 `IDB_BIN`, `IDB_E2E_COMPANION_PATH`, `IDB_E2E_RECORDER_PATH`, `DEVICE_UDID`, and `DEVICE_SET_PATH` are required. Everything the suite runs against is provided by its environment and none of it is discovered or defaulted, so missing variables, invalid binary paths, or a simulator that is not booted fail setup rather than skipping or selecting another target.
 
-Use a dedicated simulator. Tests install and remove `ReplHost.app`, change its permissions and files, and launch or terminate Settings and Safari. Cleanup removes the fixture app and stops test apps; it does not restore pre-existing app state. The suite does not boot, shut down, erase or delete the simulator.
+Use a dedicated simulator. Tests install and remove `ReplHost.app` and `AudioRecorderFixture.app`, change their permissions and files, and launch or terminate Settings and Safari. Cleanup removes the fixture apps and stops test apps; it does not restore pre-existing app state. The suite does not boot, shut down, erase or delete the simulator.
 
 Service mutation tests also invoke the bundled guest directly. Its `dynamic-store` service snapshots and restores raw configd keys as property lists, so DNS and proxy tests put back the complete original value or its absence, retaining the original binary snapshot for restoration.
 
@@ -31,6 +32,12 @@ The harness starts one companion per test process with `DEVICE_SET_PATH` and a p
 Cases derive from `unittest.IsolatedAsyncioTestCase` and every `idb` invocation is awaited, so a test can read from a command that is still running rather than only inspect one that has already exited. That is what the streaming commands need. The companion is the exception: it outlives any single test, and each test gets its own event loop, so it stays on a plain subprocess.
 
 Commands that report an unavailable `SimLaunchHostService` skip by default. Set `IDB_E2E_STRICT=1` to treat these errors as failures, as GitHub CI does.
+
+## Microphone injection
+
+The audio tests install `AudioRecorderFixture.app` and launch it through the ordinary `idb launch` RPC. The positive case checks the app's flag is `1`, injects a 997 Hz tone, and measures it in the app's recording. The positive case also foregrounds the bundled ReplHost with flag `0` and requires its PID to stay unchanged; the recorder's bounded lifetime is not used for that check. There is no empty-WAV pre-arm or guest `launchd` change.
+
+The negative case compares no-shim and shim-with-flag-`0` raw spawns, then an installed app launched with an explicit flag `0`. It compares the recorder's exit status and ready marker; on a host with no audio input all three may fail to record. A completion marker reports the recorder's result and per-process flag, not the launch client's exit status. Installed-app recordings use its data container, and cleanup stops the app before removing those files.
 
 ## Running locally
 
