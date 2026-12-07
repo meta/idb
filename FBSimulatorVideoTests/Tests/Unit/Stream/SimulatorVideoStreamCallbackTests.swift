@@ -498,7 +498,7 @@ final class SimulatorVideoStreamDeliveryTests: XCTestCase {
     let height = 16
     let bytesPerElement = 4
     let bytesPerRow = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * bytesPerElement)
-    let properties: [IOSurfacePropertyKey: Any] = [
+    let properties: [IOSurfacePropertyKey: any Sendable] = [
       .width: width,
       .height: height,
       .bytesPerElement: bytesPerElement,
