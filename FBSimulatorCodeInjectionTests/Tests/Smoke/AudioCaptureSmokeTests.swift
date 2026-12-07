@@ -27,7 +27,8 @@ final class AudioCaptureSmokeTests: ProvidedSimulatorTestCase {
   /// How far the sound may lead or trail the picture. A viewer notices sound leading by more than
   /// 45 ms; a frame of this recording is 17 ms.
   private static let syncTolerance = 0.045
-  /// How far one flash's offset may stray from the others'.
+  /// How far one flash's offset may stray from the others', beyond what the recording leaves unknown about when the
+  /// flash began.
   private static let jitterTolerance = 0.025
 
   private var directory: URL!
@@ -79,18 +80,24 @@ final class AudioCaptureSmokeTests: ProvidedSimulatorTestCase {
     }
     let flashes = try await Self.flashOnsets(in: video)
     let clicks = try await Self.clickOnsets(in: video)
-    XCTAssertEqual(flashes.count, Self.flashCount, "flashes at \(flashes)")
+    XCTAssertEqual(flashes.count, Self.flashCount, "flashes at \(flashes.map(\.shown))")
     XCTAssertEqual(clicks.count, Self.flashCount, "clicks at \(clicks)")
-    let offsets = zip(clicks, flashes).map { $0 - $1 }.sorted()
+    let offsets = zip(clicks, flashes).map { $0 - $1.shown }.sorted()
     let median = try XCTUnwrap(offsets.isEmpty ? nil : offsets[offsets.count / 2])
     XCTAssertLessThan(abs(median), Self.syncTolerance, "each click minus its flash: \(offsets)")
-    XCTAssertLessThan(offsets.map { abs($0 - median) }.max() ?? 0, Self.jitterTolerance, "each click minus its flash: \(offsets)")
+    // The recording samples the screen, so a flash began after the frame before the first one that shows it. On a
+    // loaded host a sample can come tens of milliseconds late, and a flash that began in that gap is shown late; so
+    // each click is measured against every moment its flash could have begun.
+    let spans = zip(clicks, flashes).map { click, flash in (earliest: click - flash.shown, latest: click - flash.notYetShown) }
+    let strays = spans.map { max($0.earliest - median, median - $0.latest, 0) }
+    XCTAssertLessThan(strays.max() ?? 0, Self.jitterTolerance, "each click minus its flash, as a span: \(spans)")
   }
 
   // MARK: - Reading the recording
 
-  /// When the screen turns green, in seconds of the recording.
-  private static func flashOnsets(in url: URL) async throws -> [Double] {
+  /// When the screen turns green, in seconds of the recording: the first frame that shows it, and the frame before,
+  /// which does not.
+  private static func flashOnsets(in url: URL) async throws -> [(notYetShown: Double, shown: Double)] {
     let asset = AVURLAsset(url: url)
     let tracks = try await asset.loadTracks(withMediaType: .video)
     let track = try XCTUnwrap(tracks.first, "the recording has no video track")
@@ -98,17 +105,20 @@ final class AudioCaptureSmokeTests: ProvidedSimulatorTestCase {
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
     reader.add(output)
     XCTAssertTrue(reader.startReading())
-    var onsets: [Double] = []
+    var onsets: [(notYetShown: Double, shown: Double)] = []
     var flashing = false
+    var previous: Double?
     while let sample = output.copyNextSampleBuffer() {
       guard let image = CMSampleBufferGetImageBuffer(sample) else {
         continue
       }
       let green = isGreen(atCenterOf: image)
+      let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
       if green && !flashing {
-        onsets.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+        onsets.append((notYetShown: previous ?? time, shown: time))
       }
       flashing = green
+      previous = time
     }
     return onsets
   }
