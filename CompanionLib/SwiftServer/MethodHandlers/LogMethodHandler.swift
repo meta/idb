@@ -73,10 +73,12 @@ struct LogMethodHandler: @unchecked Sendable {
     let observeOperationCompletion = Task<Void, any Error> {
       unsafe try await operationToObserve.waitUntilCompleted()
     }
+    defer {
+      writingDone.happen()
+      observeWritingDone.cancel()
+      observeOperationCompletion.cancel()
+    }
     try await Task.select(observeWritingDone, observeOperationCompletion).value
-    writingDone.happen()
-
-    observeOperationCompletion.cancel()
   }
 }
 
