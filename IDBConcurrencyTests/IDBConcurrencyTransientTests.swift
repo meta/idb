@@ -355,7 +355,7 @@ struct IDBConcurrencyTransientTests {
   }
 
   @Test
-  func fifoStreamWriterConcurrentSendOverlapsAndDropsFirstError() async {
+  func fifoStreamWriterSerializesConcurrentSendsAndPreservesErrors() async {
     let stream = GatedAsyncWriter()
     let writer = FIFOStreamWriter(stream: stream)
 
@@ -375,25 +375,26 @@ struct IDBConcurrencyTransientTests {
     // Wait until send(1) is parked inside stream.send(1).
     await stream.waitForFirstEntered()
 
-    let secondTask = Task<Void, Never> {
+    let secondTask = Task<(any Error)?, Never> {
       await withCheckedContinuation { cont in
         DispatchQueue.global().async {
-          try? writer.send(2)
-          cont.resume()
+          do {
+            try writer.send(2)
+            cont.resume(returning: nil)
+          } catch {
+            cont.resume(returning: error)
+          }
         }
       }
     }
 
-    // FIXME: BUG! Because FIFOStreamWriter has no mutex and shares one
-    // DispatchSemaphore(value: 0), send(2) overlaps stream.send(1) and its
-    // signal() wakes caller 1 before send(1) throws, silently dropping FirstSendError.
-    // Flipped in the next diff.
-    let firstError = await firstTask.value
-    #expect(stream.maxConcurrent == 2)
-    #expect(firstError == nil)
-
-    // Release send(1) so its signal() unblocks caller 2 cleanly.
+    // Release send(1): caller 1 must receive FirstSendError, caller 2 must run
+    // only after caller 1 completes (maxConcurrent == 1) and succeed.
     stream.releaseFirst()
-    await secondTask.value
+    let firstError = await firstTask.value
+    let secondError = await secondTask.value
+    #expect(stream.maxConcurrent == 1)
+    #expect(firstError is FirstSendError)
+    #expect(secondError == nil)
   }
 }

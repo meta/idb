@@ -19,33 +19,57 @@ public final class FIFOStreamWriter<StreamWriter: AsyncStreamWriter & Sendable>:
 
   private let stream: StreamWriter
 
-  private let semaphore = DispatchSemaphore(value: 0)
+  private let sendMutex = Mutex()
 
   public init(stream: StreamWriter) {
     self.stream = stream
   }
 
-  // Carries the error across the semaphore boundary, which the concurrency checker cannot see through.
-  private class ErrorWrapper: @unchecked Sendable {
-    var error: (any Error)?
+  // Carries completion and error across the condition boundary.
+  // SAFETY: `done` and `error` are only read or written with `condition` held.
+  // patternlint-disable-next-line unchecked-sendable
+  private final class CompletionBox: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var done = false
+    private var error: (any Error)?
+
+    func finish(with error: (any Error)?) {
+      condition.lock()
+      self.error = error
+      self.done = true
+      condition.signal()
+      condition.unlock()
+    }
+
+    func wait() throws {
+      condition.lock()
+      while !done {
+        condition.wait()
+      }
+      let resultError = error
+      condition.unlock()
+      if let resultError {
+        throw resultError
+      }
+    }
   }
 
   /// Call from GCD only: blocking a Swift concurrency cooperative-pool thread here can deadlock the runtime.
   public func send(_ value: StreamWriter.Value) throws {
-    // Blocks the calling thread until `stream.send` returns; assumes sends are short.
-    let errWrapper = ErrorWrapper()
-    Task {
-      do {
-        try await stream.send(value)
-      } catch {
-        errWrapper.error = error
+    // Serializes concurrent callers (e.g. stdout and stderr consumers) and gives each send its own
+    // completion signal so sends never overlap or wake each other prematurely.
+    try sendMutex.sync {
+      let completion = CompletionBox()
+      let stream = self.stream
+      Task {
+        do {
+          try await stream.send(value)
+          completion.finish(with: nil)
+        } catch {
+          completion.finish(with: error)
+        }
       }
-      semaphore.signal()
-    }
-    semaphore.wait()
-
-    if let err = errWrapper.error {
-      throw err
+      try completion.wait()
     }
   }
 }
