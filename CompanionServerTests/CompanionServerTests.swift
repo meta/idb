@@ -480,7 +480,7 @@ private struct FakeCompanionTLSProvider: CompanionTLSProvider {
 @Suite
 struct IdleShutdownMonitorTests {
   @Test
-  func beginActivityBeforeStartIsDroppedAndShutsDownWhileInFlight() async throws {
+  func beginActivityBeforeStartHoldsOffShutdownUntilActivityEnds() async throws {
     let fired = OSAllocatedUnfairLock(initialState: false)
     let monitor = IdleShutdownMonitor(timeout: 0.05) {
       fired.withLock { $0 = true }
@@ -491,12 +491,28 @@ struct IdleShutdownMonitorTests {
     monitor.beginActivity()
     monitor.start()
 
-    // Wait past the 50ms timeout while activity is still in flight.
+    // Wait past the 50ms timeout while activity is still in flight; must not fire.
     try await Task.sleep(nanoseconds: 200_000_000)
+    #expect(fired.withLock { $0 } == false)
 
-    // FIXME: BUG! beginActivity() returns early when timer == nil, so start()
-    // still arms the idle countdown and fires onTimeout while the request is in flight.
-    // Flipped in the next diff.
+    // Once activity ends, the full countdown runs and triggers shutdown.
+    monitor.endActivity()
+    try await Task.sleep(nanoseconds: 200_000_000)
     #expect(fired.withLock { $0 } == true)
+  }
+
+  @Test
+  func staleTimerGenerationDoesNotFireWhileActivityIsInFlight() {
+    let fireCount = OSAllocatedUnfairLock(initialState: 0)
+    let monitor = IdleShutdownMonitor(timeout: 60) {
+      fireCount.withLock { $0 += 1 }
+    }
+    defer { monitor.stop() }
+
+    monitor.start() // arms generation 1
+    monitor.beginActivity() // invalidates to generation 2, inFlight == 1
+    monitor.fire(generation: 1) // stale tick from generation 1
+    monitor.fire(generation: 2) // even a matching generation must not fire with inFlight == 1
+    #expect(fireCount.withLock { $0 } == 0)
   }
 }

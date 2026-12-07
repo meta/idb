@@ -22,7 +22,9 @@ final class IdleShutdownMonitor: @unchecked Sendable {
   private let queue = DispatchQueue(label: "com.facebook.idb.companionserver.idle")
   private let lock = NSLock()
   private var timer: (any DispatchSourceTimer)?
+  private var started = false
   private var inFlight = 0
+  private var generation = 0
   private var finished = false
 
   init(timeout: TimeInterval, onTimeout: @escaping @Sendable () -> Void) {
@@ -30,40 +32,37 @@ final class IdleShutdownMonitor: @unchecked Sendable {
     self.onTimeout = onTimeout
   }
 
-  /// Starts the countdown. Call once, when the server is listening.
+  /// Starts the countdown if nothing is in flight. Call once, when the server is listening.
   func start() {
     lock.lock()
     defer { lock.unlock() }
-    guard timer == nil, !finished else { return }
-    let timer = DispatchSource.makeTimerSource(queue: queue)
-    timer.setEventHandler { [weak self] in self?.fire() }
-    self.timer = timer
-    timer.schedule(deadline: .now() + timeout)
-    timer.resume()
+    guard !started, !finished else { return }
+    started = true
+    if inFlight == 0 {
+      armLocked()
+    }
   }
 
   /// Marks a request as in flight, pausing the countdown until it completes.
   func beginActivity() {
     lock.lock()
     defer { lock.unlock() }
-    guard let timer, !finished else { return }
+    guard !finished else { return }
     inFlight += 1
-    if inFlight == 1 {
-      timer.schedule(deadline: .distantFuture)
-    }
+    invalidateLocked()
   }
 
-  /// Marks an in-flight request complete; when none remain, restarts the
-  /// countdown at the full `timeout`.
+  /// Marks an in-flight request complete; when none remain and the monitor has started,
+  /// restarts the countdown at the full `timeout`.
   func endActivity() {
     lock.lock()
     defer { lock.unlock() }
-    guard let timer, !finished else { return }
+    guard !finished else { return }
     if inFlight > 0 {
       inFlight -= 1
     }
-    if inFlight == 0 {
-      timer.schedule(deadline: .now() + timeout)
+    if started, inFlight == 0 {
+      armLocked()
     }
   }
 
@@ -72,13 +71,31 @@ final class IdleShutdownMonitor: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     finished = true
+    invalidateLocked()
+  }
+
+  // MARK: - Timer (callers must hold `lock`)
+
+  private func armLocked() {
+    generation += 1
+    let armedGeneration = generation
+    let newTimer = DispatchSource.makeTimerSource(queue: queue)
+    newTimer.setEventHandler { [weak self] in self?.fire(generation: armedGeneration) }
+    newTimer.schedule(deadline: .now() + timeout)
+    timer?.cancel()
+    timer = newTimer
+    newTimer.resume()
+  }
+
+  private func invalidateLocked() {
+    generation += 1
     timer?.cancel()
     timer = nil
   }
 
-  private func fire() {
+  func fire(generation armedGeneration: Int) {
     lock.lock()
-    if finished {
+    guard !finished, armedGeneration == generation, inFlight == 0 else {
       lock.unlock()
       return
     }
