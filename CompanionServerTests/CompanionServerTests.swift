@@ -6,10 +6,11 @@
  */
 
 import CompanionDiscovery
-import CompanionServer
+@testable import CompanionServer
 import Darwin
 import Foundation
 import Testing
+import os
 
 /// Exercises the companion server end to end over a real Unix domain socket:
 /// binding, registering in the v2 registry, accepting connections, receiving a
@@ -474,4 +475,28 @@ private struct FakeCompanionTLSProvider: CompanionTLSProvider {
   let identity: CompanionTLSIdentity
   func clientIdentity() -> CompanionTLSIdentity? { identity }
   func serverIdentity() -> CompanionTLSIdentity? { identity }
+}
+
+@Suite
+struct IdleShutdownMonitorTests {
+  @Test
+  func beginActivityBeforeStartIsDroppedAndShutsDownWhileInFlight() async throws {
+    let fired = OSAllocatedUnfairLock(initialState: false)
+    let monitor = IdleShutdownMonitor(timeout: 0.05) {
+      fired.withLock { $0 = true }
+    }
+    defer { monitor.stop() }
+
+    // Activity begins before `start()` arms the timer.
+    monitor.beginActivity()
+    monitor.start()
+
+    // Wait past the 50ms timeout while activity is still in flight.
+    try await Task.sleep(nanoseconds: 200_000_000)
+
+    // FIXME: BUG! beginActivity() returns early when timer == nil, so start()
+    // still arms the idle countdown and fires onTimeout while the request is in flight.
+    // Flipped in the next diff.
+    #expect(fired.withLock { $0 } == true)
+  }
 }
