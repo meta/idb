@@ -397,4 +397,42 @@ struct IDBConcurrencyTransientTests {
     #expect(firstError is FirstSendError)
     #expect(secondError == nil)
   }
+
+  @Test
+  func timeoutDoesNotCancelTimedOutJobTask() async {
+    let state = OSAllocatedUnfairLock<(cancelled: Bool, waiter: CheckedContinuation<Void, Never>?)>(
+      initialState: (false, nil))
+    await #expect(throws: TaskTimeoutError.self) {
+      try await Task.timeout(nanoseconds: 10_000_000) {
+        await withTaskCancellationHandler {
+          await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let alreadyCancelled = state.withLock { s -> Bool in
+              if s.cancelled { return true }
+              s.waiter = cont
+              return false
+            }
+            if alreadyCancelled { cont.resume() }
+          }
+        } onCancel: {
+          let cont = state.withLock { s -> CheckedContinuation<Void, Never>? in
+            s.cancelled = true
+            defer { s.waiter = nil }
+            return s.waiter
+          }
+          cont?.resume()
+        }
+        return 1
+      }
+    }
+    // FIXME: BUG! Task.timeout uses Task.select without cancelling the losing
+    // job task, so the timed-out job keeps running in the background.
+    // Flipped in the next diff.
+    #expect(state.withLock { $0.cancelled } == false)
+    // Release the leaked job so the test cleans up.
+    let leaked = state.withLock { s -> CheckedContinuation<Void, Never>? in
+      defer { s.waiter = nil }
+      return s.waiter
+    }
+    leaked?.resume()
+  }
 }
