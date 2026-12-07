@@ -136,4 +136,32 @@ struct ChunkSourceTests {
     }
     #expect(failure.underlying is CancellationError)
   }
+
+  @Test
+  func chunkLargerThanHalfCapacityBusySpinsWhileWaitingForRoom() async throws {
+    // capacity = 8 (half = 4): chunk 1 (4 bytes) fills to half capacity;
+    // chunk 2 (6 bytes) cannot fit (4 + 6 > 8), yet waiting <= capacity / 2 (4 <= 4)
+    // causes append() to hit resumeNow = true on every iteration and busy-spin
+    // instead of parking on roomWaiter.
+    let source = ChunkSource(capacity: 8)
+    let (stream, producer) = AsyncThrowingStream.makeStream(of: Data.self)
+    producer.yield(Data(repeating: 1, count: 4))
+    producer.yield(Data(repeating: 2, count: 6))
+    producer.finish()
+
+    let pumped = Task { try await source.pump(stream) }
+    while source.waitingBytes < 4 {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try await Task.sleep(for: .milliseconds(50))
+
+    // FIXME: BUG! append() never suspends on roomWaiter because waiting <= capacity / 2,
+    // spinning continuously instead of waiting for the reader.
+    // Flipped in the next diff.
+    #expect(!source.isWaitingForRoom)
+
+    let contents = try await Self.readAll(source, size: 16).get()
+    try await pumped.value
+    #expect(contents == Data(repeating: 1, count: 4) + Data(repeating: 2, count: 6))
+  }
 }

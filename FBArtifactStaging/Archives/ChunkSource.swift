@@ -91,6 +91,11 @@ public final class ChunkSource: ByteSource, @unchecked Sendable {
     condition.withLock { chunks.reduce(0) { $0 + $1.count } }
   }
 
+  /// Whether the producer is currently suspended awaiting buffer room.
+  var isWaitingForRoom: Bool {
+    condition.withLock { roomWaiter != nil }
+  }
+
   /// Stops reading: anything waiting is discarded, and the producer fails with `ReaderClosed`.
   public func abandon() {
     let waiter: CheckedContinuation<Void, any Error>? = condition.withLock {
