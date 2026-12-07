@@ -14,26 +14,48 @@ enum TeardownContextError: Error, Sendable {
 
 private final class TeardownContextImpl: @unchecked Sendable {
 
-  @Atomic private var cleanupList: [() async throws -> Void] = []
-  @Atomic var cleanupPerformed = false
+  private struct State {
+    var cleanupList: [() async throws -> Void] = []
+    var cleanupPerformed = false
+  }
+
+  private let state = Atomic<State>(wrappedValue: State())
+
+  var cleanupPerformed: Bool {
+    state.sync { $0.cleanupPerformed }
+  }
 
   func add(cleanup: @escaping () async throws -> Void) throws {
-    guard !cleanupPerformed else {
-      throw TeardownContextError.cleanupAlreadyPerformed
+    try state.sync { state in
+      guard !state.cleanupPerformed else {
+        throw TeardownContextError.cleanupAlreadyPerformed
+      }
+      state.cleanupList.append(cleanup)
     }
-    _cleanupList.sync { $0.append(cleanup) }
   }
 
   func performCleanup() async throws {
-    let cleanupAlreadyPerformed = _cleanupPerformed.sync { cleanupPerformed -> Bool in
-      defer { cleanupPerformed = true }
-      return cleanupPerformed
+    let cleanups: [() async throws -> Void] = try state.sync { state in
+      guard !state.cleanupPerformed else {
+        throw TeardownContextError.cleanupAlreadyPerformed
+      }
+      state.cleanupPerformed = true
+      let list = state.cleanupList
+      state.cleanupList = []
+      return list
     }
-    guard !cleanupAlreadyPerformed else {
-      throw TeardownContextError.cleanupAlreadyPerformed
+    var firstError: (any Error)?
+    for cleanup in cleanups.reversed() {
+      do {
+        try await cleanup()
+      } catch {
+        if firstError == nil {
+          firstError = error
+        }
+      }
     }
-    for cleanup in cleanupList.reversed() {
-      try await cleanup()
+    if let firstError {
+      throw firstError
     }
   }
 }
@@ -67,12 +89,31 @@ public final class TeardownContext: Sendable {
     self.codeLocation = .init(function: function, file: file, line: line, column: column)
   }
 
-  /// Runs `operation` with a fresh `TeardownContext.current`, then performs its cleanups.
+  /// Runs `operation` with a fresh `TeardownContext.current`, then performs its cleanups on every exit path.
   public static func withAutocleanup<T>(function: String = #function, file: String = #file, line: Int = #line, column: Int = #column, operation: nonisolated(nonsending) () async throws -> T) async throws -> T {
     let context = TeardownContext(isAutocleanup: true, function: function, file: file, line: line, column: column)
-    let result = try await TeardownContext.$current.withValue(context, operation: operation)
-    try await context.performCleanup()
-    return result
+    let result: Result<T, any Error>
+    do {
+      result = .success(try await TeardownContext.$current.withValue(context, operation: operation))
+    } catch {
+      result = .failure(error)
+    }
+    switch result {
+    case let .success(value):
+      if Task.isCancelled {
+        // Run teardown outside the caller's cancellation while still joining before returning,
+        // so cancellable async cleanups run to completion.
+        try await Task { try await context.performCleanup() }.value
+      } else {
+        try await context.performCleanup()
+      }
+      return value
+    case let .failure(operationError):
+      // Run teardown outside the caller's cancellation while still joining before rethrowing,
+      // so cancellable async cleanups run to completion even after CancellationError.
+      await Task { try? await context.performCleanup() }.value
+      throw operationError
+    }
   }
 
   /// Cleanups run in LIFO order when the context is torn down.
