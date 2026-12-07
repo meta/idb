@@ -187,14 +187,15 @@ final class SimulatorHIDOperationTests: XCTestCase {
     let entered = AsyncEvent<Void>()
     let first = CGPoint(x: 20, y: 30)
     let second = CGPoint(x: 50, y: 60)
+    // Named rather than `Self`: Swift 6.3 cannot check a `Task` closure that captures `Self`.
     let task = Task {
-      var operation = Self.makeOperation(recorder)
+      var operation = SimulatorHIDOperationTests.makeOperation(recorder)
       do {
         _ = try await operation.send(.twoFingerTouch(direction: .down, finger1: first, finger2: second))
         entered.happen()
         try await Task.sleep(nanoseconds: 60_000_000_000)
       } catch {
-        await Self.assertCleanup(operation)
+        await SimulatorHIDOperationTests.assertCleanup(operation)
         throw error
       }
     }
@@ -225,11 +226,11 @@ final class SimulatorHIDOperationTests: XCTestCase {
     let release = AsyncEvent<Void>()
     await recorder.block(after: 0, until: release, entered: entered)
     let task = Task {
-      var operation = Self.makeOperation(recorder)
+      var operation = SimulatorHIDOperationTests.makeOperation(recorder)
       do {
         _ = try await operation.send(.tapAt(x: 20, y: 30))
       } catch {
-        await Self.assertCleanup(operation)
+        await SimulatorHIDOperationTests.assertCleanup(operation)
         throw error
       }
     }
@@ -253,7 +254,7 @@ final class SimulatorHIDOperationTests: XCTestCase {
     recorder.identities.remember([SimulatorTouchscreen(displayUniqueID: "inner", digitizerTarget: 7)])
     let sent = expectation(description: "touch samples sent while observation is blocked")
     let task = Task {
-      var operation = Self.makeOperation(recorder)
+      var operation = SimulatorHIDOperationTests.makeOperation(recorder)
       _ = try await operation.send(.tapAt(x: 20, y: 30))
       sent.fulfill()
       try await operation.finish(flushing: true)

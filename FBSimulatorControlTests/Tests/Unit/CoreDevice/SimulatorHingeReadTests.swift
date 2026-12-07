@@ -272,9 +272,10 @@ final class SimulatorHingeReadTests: XCTestCase {
   func testCancellationBeforeSetupDoesNotStartRequest() async {
     let services = SyntheticXPCServices()
     let peer = services.register(SimulatorHingeProtocol.service, respond: SyntheticXPCPeer.silent)
+    // Named rather than `Self`: Swift 6.3 cannot check a `Task` closure that captures `Self`.
     let task = Task {
       withUnsafeCurrentTask { $0?.cancel() }
-      return try await Self.readAngle(from: services)
+      return try await SimulatorHingeReadTests.readAngle(from: services)
     }
     do {
       _ = try await task.value
@@ -286,7 +287,7 @@ final class SimulatorHingeReadTests: XCTestCase {
   func testCancellationClosesAnIdleConnection() async {
     let services = SyntheticXPCServices()
     let peer = services.register(SimulatorHingeProtocol.service, respond: SyntheticXPCPeer.silent)
-    let task = Task { try await Self.readAngle(from: services) }
+    let task = Task { try await SimulatorHingeReadTests.readAngle(from: services) }
     _ = await peer.received(atLeast: 1)
     task.cancel()
     do {

@@ -240,6 +240,7 @@ final class SimulatorApplicationInstallPreflightTests: XCTestCase {
     let gate = AsyncEvent<Void>()
     let installCalls = OSAllocatedUnfairLock(initialState: 0)
 
+    // Named rather than `Self`: Swift 6.3 cannot check a `Task` closure that captures `Self`.
     let task = Task {
       let _: String = try await SimulatorApplicationCommands.installAndResolveApplication(
         install: { _ in
@@ -249,7 +250,7 @@ final class SimulatorApplicationInstallPreflightTests: XCTestCase {
           installCalls.withLock { $0 += 1 }
         },
         resolveInstalledApplication: { "installed" },
-        installFailure: Self.installFailure)
+        installFailure: SimulatorApplicationInstallPreflightTests.installFailure)
     }
     await fulfillment(of: [started], timeout: 1)
     task.cancel()
@@ -279,7 +280,7 @@ final class SimulatorApplicationInstallPreflightTests: XCTestCase {
           resolveCalls.withLock { $0 += 1 }
           return "installed"
         },
-        installFailure: Self.installFailure)
+        installFailure: SimulatorApplicationInstallPreflightTests.installFailure)
     }
     await fulfillment(of: [started], timeout: 1)
     task.cancel()
@@ -306,7 +307,7 @@ final class SimulatorApplicationInstallPreflightTests: XCTestCase {
           throw TestError.conditionNotMet
         },
         resolveInstalledApplication: { "installed" },
-        installFailure: Self.installFailure)
+        installFailure: SimulatorApplicationInstallPreflightTests.installFailure)
     }
     await fulfillment(of: [started], timeout: 1)
     task.cancel()
