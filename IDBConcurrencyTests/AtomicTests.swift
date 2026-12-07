@@ -14,16 +14,16 @@ struct AtomicTests {
 
   @Test
   func atomicSync() throws {
-    @Atomic var counter = 0
+    let counter = Atomic(wrappedValue: 0)
 
     let iterationCount = 1000
     DispatchQueue.concurrentPerform(iterations: iterationCount) { _ in
-      _counter.sync {
+      counter.sync {
         $0 += 1
       }
     }
 
-    #expect(counter == iterationCount, "Counters don't match. Caution: this may be flaky, because it tests possible race condition.")
+    #expect(counter.wrappedValue == iterationCount, "Counters don't match. Caution: this may be flaky, because it tests possible race condition.")
   }
 
   @Test
@@ -37,21 +37,21 @@ struct AtomicTests {
 
   @Test
   func atomicSet() {
-    @Atomic var counter = 0
-    @Atomic var testableCounter = 0
+    let counter = Atomic(wrappedValue: 0)
+    let testableCounter = Atomic(wrappedValue: 0)
 
     let iterationCount = 1000
     DispatchQueue.concurrentPerform(iterations: iterationCount) { _ in
 
       // We assume that "sync" works and use that as a reference to test "set"
-      let etalonCounter = _counter.sync { c -> Int in
+      let etalonCounter = counter.sync { c -> Int in
         c += 1
         return c
       }
-      _testableCounter.set(etalonCounter)
+      testableCounter.set(etalonCounter)
     }
 
-    #expect(counter == iterationCount)
-    #expect((1...iterationCount).contains(testableCounter), "set never stored a value")
+    #expect(counter.wrappedValue == iterationCount)
+    #expect((1...iterationCount).contains(testableCounter.wrappedValue), "set never stored a value")
   }
 }
