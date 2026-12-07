@@ -83,6 +83,23 @@ final class LogMethodHandlerTests: XCTestCase {
     } catch is WriteFailed {}
   }
 
+  func testAFailedWriteDoesNotStopTheLogOperation() async throws {
+    struct WriteFailed: Error {}
+    let stopped = expectation(description: "the log stops")
+    stopped.isInverted = true
+    do {
+      try await LogMethodHandler.tail(
+        cancellation: ServerContext.RPCCancellationHandle(),
+        send: { _ in throw WriteFailed() },
+        log: ScriptedLog(output: ["one"], holdsOpen: true, onStop: { stopped.fulfill() }))
+      XCTFail("the call outlived its failed write")
+    } catch is WriteFailed {}
+    // FIXME: BUG! LogMethodHandler.forward runs observeOperationCompletion.cancel()
+    // after `try await Task.select(...).value` without `defer`, so a failed write
+    // leaks the running LogOperation. Flipped in the next diff.
+    await fulfillment(of: [stopped], timeout: 0.2)
+  }
+
   // gRPC reports a client going away through the RPC's cancellation handle, not by cancelling the
   // handler's task.
   func testAClientGoingAwayStopsTheLog() async throws {
