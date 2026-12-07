@@ -42,6 +42,7 @@ public final class ChunkSource: ByteSource, @unchecked Sendable {
   private var failure: (any Error)?
   private var closed = false
   private var roomWaiter: CheckedContinuation<Void, any Error>?
+  private var waitingForBytes = 0
 
   public init(capacity: Int = 8 << 20) {
     self.capacity = capacity
@@ -104,7 +105,10 @@ public final class ChunkSource: ByteSource, @unchecked Sendable {
       first = 0
       waiting = 0
       condition.broadcast()
-      defer { roomWaiter = nil }
+      defer {
+        roomWaiter = nil
+        waitingForBytes = 0
+      }
       return roomWaiter
     }
     waiter?.resume(throwing: ReaderClosed())
@@ -143,15 +147,21 @@ public final class ChunkSource: ByteSource, @unchecked Sendable {
         first = 0
       }
     }
-    // Woken only once half the capacity is free: woken on every read, a producer of chunks larger than a read finds no
-    // room for one and goes back to sleep, over and over.
-    let waiter = waiting <= capacity / 2 ? roomWaiter : nil
+    // Wake once the waiting producer's chunk will actually fit (and, for small chunks,
+    // once half the capacity is free so a producer does not wake on every small read).
+    let shouldWake = waiting == 0 || (waiting <= capacity / 2 && waiting + waitingForBytes <= capacity)
+    let waiter = shouldWake ? roomWaiter : nil
     if waiter != nil {
       roomWaiter = nil
+      waitingForBytes = 0
     }
     condition.unlock()
     waiter?.resume()
     return count
+  }
+
+  private func canFitLocked(_ chunkSize: Int) -> Bool {
+    waiting == 0 || waiting + chunkSize <= capacity
   }
 
   private func append(_ chunk: Data) async throws {
@@ -163,7 +173,7 @@ public final class ChunkSource: ByteSource, @unchecked Sendable {
         if closed {
           throw ReaderClosed()
         }
-        guard waiting == 0 || waiting + chunk.count <= capacity else {
+        guard canFitLocked(chunk.count) else {
           return false
         }
         chunks.append(chunk)
@@ -177,11 +187,12 @@ public final class ChunkSource: ByteSource, @unchecked Sendable {
       try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
           let resumeNow: Bool = condition.withLock {
-            if closed || waiting <= capacity / 2 || Task.isCancelled {
+            if closed || canFitLocked(chunk.count) || Task.isCancelled {
               return true
             }
             precondition(roomWaiter == nil, "a ChunkSource has one producer")
             roomWaiter = continuation
+            waitingForBytes = chunk.count
             return false
           }
           if resumeNow {
@@ -190,7 +201,10 @@ public final class ChunkSource: ByteSource, @unchecked Sendable {
         }
       } onCancel: {
         let waiter: CheckedContinuation<Void, any Error>? = condition.withLock {
-          defer { roomWaiter = nil }
+          defer {
+            roomWaiter = nil
+            waitingForBytes = 0
+          }
           return roomWaiter
         }
         waiter?.resume(throwing: CancellationError())

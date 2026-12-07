@@ -138,11 +138,10 @@ struct ChunkSourceTests {
   }
 
   @Test
-  func chunkLargerThanHalfCapacityBusySpinsWhileWaitingForRoom() async throws {
+  func chunkLargerThanHalfCapacitySuspendsOnRoomWaiter() async throws {
     // capacity = 8 (half = 4): chunk 1 (4 bytes) fills to half capacity;
-    // chunk 2 (6 bytes) cannot fit (4 + 6 > 8), yet waiting <= capacity / 2 (4 <= 4)
-    // causes append() to hit resumeNow = true on every iteration and busy-spin
-    // instead of parking on roomWaiter.
+    // chunk 2 (6 bytes) cannot fit (4 + 6 > 8), so append() must park cleanly
+    // on roomWaiter instead of busy-spinning until the reader frees enough room.
     let source = ChunkSource(capacity: 8)
     let (stream, producer) = AsyncThrowingStream.makeStream(of: Data.self)
     producer.yield(Data(repeating: 1, count: 4))
@@ -150,18 +149,30 @@ struct ChunkSourceTests {
     producer.finish()
 
     let pumped = Task { try await source.pump(stream) }
-    while source.waitingBytes < 4 {
+    while !source.isWaitingForRoom {
       try await Task.sleep(for: .milliseconds(5))
     }
-    try await Task.sleep(for: .milliseconds(50))
-
-    // FIXME: BUG! append() never suspends on roomWaiter because waiting <= capacity / 2,
-    // spinning continuously instead of waiting for the reader.
-    // Flipped in the next diff.
-    #expect(!source.isWaitingForRoom)
+    #expect(source.waitingBytes == 4)
+    #expect(source.isWaitingForRoom)
 
     let contents = try await Self.readAll(source, size: 16).get()
     try await pumped.value
     #expect(contents == Data(repeating: 1, count: 4) + Data(repeating: 2, count: 6))
+  }
+
+  @Test
+  func chunksLargerThanFullCapacityDrainWithoutDeadlock() async throws {
+    let source = ChunkSource(capacity: 8)
+    let (stream, producer) = AsyncThrowingStream.makeStream(of: Data.self)
+    let chunk1 = Data(repeating: 3, count: 12)
+    let chunk2 = Data(repeating: 4, count: 12)
+    producer.yield(chunk1)
+    producer.yield(chunk2)
+    producer.finish()
+
+    async let pumped: Void = source.pump(stream)
+    let contents = try await Self.readAll(source, size: 5).get()
+    try await pumped
+    #expect(contents == chunk1 + chunk2)
   }
 }
