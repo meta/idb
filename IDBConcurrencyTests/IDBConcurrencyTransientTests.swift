@@ -294,4 +294,106 @@ struct IDBConcurrencyTransientTests {
     }
     #expect(cleanupFinished.withLock { $0 } == true)
   }
+
+  // MARK: - FIFOStreamWriter Tests
+
+  private struct FirstSendError: Error {}
+
+  private final class GatedAsyncWriter: AsyncStreamWriter, @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock(initialState: (active: 0, maxActive: 0))
+    private let enteredGate = OSAllocatedUnfairLock<(signaled: Bool, waiter: CheckedContinuation<Void, Never>?)>(
+      initialState: (false, nil))
+    private let firstGate = OSAllocatedUnfairLock<(released: Bool, waiter: CheckedContinuation<Void, Never>?)>(
+      initialState: (false, nil))
+
+    var maxConcurrent: Int { lock.withLock { $0.maxActive } }
+
+    func waitForFirstEntered() async {
+      await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+        let alreadySignaled = enteredGate.withLock { state -> Bool in
+          if state.signaled { return true }
+          state.waiter = cont
+          return false
+        }
+        if alreadySignaled { cont.resume() }
+      }
+    }
+
+    func releaseFirst() {
+      let cont = firstGate.withLock { state -> CheckedContinuation<Void, Never>? in
+        state.released = true
+        defer { state.waiter = nil }
+        return state.waiter
+      }
+      cont?.resume()
+    }
+
+    func send(_ value: Int) async throws {
+      lock.withLock { state in
+        state.active += 1
+        state.maxActive = max(state.maxActive, state.active)
+      }
+      defer { lock.withLock { $0.active -= 1 } }
+      if value == 1 {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+          let alreadyReleased = firstGate.withLock { state -> Bool in
+            if state.released { return true }
+            state.waiter = cont
+            return false
+          }
+          let enteredWaiter = enteredGate.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.signaled = true
+            defer { state.waiter = nil }
+            return state.waiter
+          }
+          enteredWaiter?.resume()
+          if alreadyReleased { cont.resume() }
+        }
+        throw FirstSendError()
+      }
+    }
+  }
+
+  @Test
+  func fifoStreamWriterConcurrentSendOverlapsAndDropsFirstError() async {
+    let stream = GatedAsyncWriter()
+    let writer = FIFOStreamWriter(stream: stream)
+
+    let firstTask = Task<(any Error)?, Never> {
+      await withCheckedContinuation { cont in
+        DispatchQueue.global().async {
+          do {
+            try writer.send(1)
+            cont.resume(returning: nil)
+          } catch {
+            cont.resume(returning: error)
+          }
+        }
+      }
+    }
+
+    // Wait until send(1) is parked inside stream.send(1).
+    await stream.waitForFirstEntered()
+
+    let secondTask = Task<Void, Never> {
+      await withCheckedContinuation { cont in
+        DispatchQueue.global().async {
+          try? writer.send(2)
+          cont.resume()
+        }
+      }
+    }
+
+    // FIXME: BUG! Because FIFOStreamWriter has no mutex and shares one
+    // DispatchSemaphore(value: 0), send(2) overlaps stream.send(1) and its
+    // signal() wakes caller 1 before send(1) throws, silently dropping FirstSendError.
+    // Flipped in the next diff.
+    let firstError = await firstTask.value
+    #expect(stream.maxConcurrent == 2)
+    #expect(firstError == nil)
+
+    // Release send(1) so its signal() unblocks caller 2 cleanly.
+    stream.releaseFirst()
+    await secondTask.value
+  }
 }
