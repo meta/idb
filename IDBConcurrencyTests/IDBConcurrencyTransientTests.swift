@@ -239,4 +239,49 @@ struct IDBConcurrencyTransientTests {
       }
     }
   }
+
+  @Test
+  func withAutocleanupSkipsCleanupSynchronouslyWhenOperationThrows() async {
+    struct TestError: Error {}
+    let ran = OSAllocatedUnfairLock(initialState: false)
+    let holdContext = OSAllocatedUnfairLock<TeardownContext?>(initialState: nil)
+    await #expect(throws: TestError.self) {
+      try await TeardownContext.withAutocleanup {
+        // Hold a reference across the throw so deinit cannot mask the skipped cleanup.
+        holdContext.withLock { $0 = TeardownContext.current }
+        try TeardownContext.current.addCleanup {
+          ran.withLock { $0 = true }
+        }
+        throw TestError()
+      }
+    }
+    // FIXME: BUG! withAutocleanup returns the thrown error without calling
+    // performCleanup() first (leaving cleanup to an unstructured deinit Task).
+    // Flipped in the next diff.
+    #expect(ran.withLock { $0 } == false)
+    // Explicitly drain so deinit does not fire a background task after the test.
+    if let ctx = holdContext.withLock({ $0 }) {
+      try? await ctx.performCleanup()
+    }
+  }
+
+  @Test
+  func performCleanupSkipsEarlierCleanupsWhenALaterOneThrows() async {
+    struct CleanupError: Error {}
+    let order = OSAllocatedUnfairLock(initialState: [Int]())
+    await #expect(throws: CleanupError.self) {
+      try await TeardownContext.withAutocleanup {
+        try TeardownContext.current.addCleanup {
+          order.withLock { $0.append(1) }
+        }
+        try TeardownContext.current.addCleanup {
+          order.withLock { $0.append(2) }
+          throw CleanupError()
+        }
+      }
+    }
+    // FIXME: BUG! Cleanup 2 threw, aborting the loop so cleanup 1 never ran.
+    // Flipped in the next diff.
+    #expect(order.withLock { $0 } == [2])
+  }
 }
