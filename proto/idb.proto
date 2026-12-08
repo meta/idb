@@ -31,6 +31,10 @@ service CompanionService {
       returns (AccessibilityActionResponse) {}
   rpc accessibility_quiescence(AccessibilityQuiescenceRequest)
       returns (stream AccessibilityQuiescenceResponse) {}
+  // The element VoiceOver's cursor is on. A companion without it answers
+  // UNIMPLEMENTED.
+  rpc accessibility_voiceover_focus(AccessibilityVoiceOverFocusRequest)
+      returns (AccessibilityInfoResponse) {}
   rpc focus(FocusRequest) returns (FocusResponse) {}
   rpc get_orientation(GetOrientationRequest) returns (GetOrientationResponse) {}
   rpc set_orientation(SetOrientationRequest) returns (SetOrientationResponse) {}
@@ -600,6 +604,18 @@ message AccessibilityInfoRequest {
 
 message AccessibilityInfoResponse {
   string json = 1;
+}
+
+// Describes the element VoiceOver's cursor is on, in whichever process owns
+// it, with the fields a point read reports. The simulator's VoiceOver names the
+// element, so nothing is injected into the application; it is always read by
+// the in-simulator reader. The response's json is that element, or null (in
+// COMPLETE, a document with no element) when VoiceOver is on and its cursor is
+// on nothing. VoiceOver being off is an error that says so.
+message AccessibilityVoiceOverFocusRequest {
+  AccessibilityInfoRequest.Format format = 1;
+  // As AccessibilityInfoRequest.keys.
+  repeated string keys = 2;
 }
 
 message AccessibilityActionRequest {

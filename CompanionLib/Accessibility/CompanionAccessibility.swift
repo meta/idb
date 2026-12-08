@@ -128,6 +128,18 @@ struct CompanionAccessibility: @unchecked Sendable {
     return try await simulator.uiAutomation(backend: backend).describe(query, options: options)
   }
 
+  /// Read by the companion's own in-simulator reader, the only backend that can ask VoiceOver.
+  func accessibilityVoiceOverFocus(options: AccessibilityRequestOptions) async throws -> AccessibilityElementsResponse {
+    guard let simulator = target as? Simulator else {
+      throw IDBCommandError.simulatorOnlyOperation(operation: "read the VoiceOver cursor", targetDescription: String(describing: target))
+    }
+    let backend = UIAutomationBackend(resolvedName: .axBridgeExclusive)
+    guard let response = try await simulator.uiAutomation(backend: backend).voiceOverFocus(options: options) else {
+      return AccessibilityElementsResponse(elements: .empty).withProvenance(backend: backend.name, target: .voiceOverFocus)
+    }
+    return response
+  }
+
   /// The frame (in screen points) of the frontmost-app accessibility element whose
   /// label contains `label` -- the same lookup as `accessibilityTap`.
   func replAccessibilityFrame(label: String) async throws -> CGRect {
@@ -139,4 +151,4 @@ struct CompanionAccessibility: @unchecked Sendable {
   }
 }
 
-extension CompanionAccessibility: AccessibilityDescribing, AccessibilityActing, AccessibilityQuiescenceStreaming {}
+extension CompanionAccessibility: AccessibilityDescribing, AccessibilityActing, AccessibilityQuiescenceStreaming, AccessibilityVoiceOverFocusReading {}

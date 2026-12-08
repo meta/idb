@@ -188,6 +188,13 @@ final class CompanionServiceProvider: Idb_CompanionService.SimpleServiceProtocol
     }
   }
 
+  func accessibility_voiceover_focus(request: Idb_AccessibilityVoiceOverFocusRequest, context: ServerContext) async throws -> Idb_AccessibilityInfoResponse {
+    return try await trackedUnaryCall(context, request: request) {
+      try await AccessibilityVoiceOverFocusMethodHandler(commandExecutor: commandExecutor)
+        .handle(request: request, context: context)
+    }
+  }
+
   func accessibility_quiescence(request: Idb_AccessibilityQuiescenceRequest, response: RPCWriter<Idb_AccessibilityQuiescenceResponse>, context: ServerContext) async throws {
     try await trackedServerStreaming(context, request: request) {
       try await AccessibilityQuiescenceMethodHandler(commandExecutor: commandExecutor)

@@ -429,7 +429,7 @@ struct CompanionTelemetryTests {
   private static let expectedMethodNames: Set<String> = [
     "connect", "debugserver", "dap", "forward_port", "describe", "install", "log",
     "xctrace_record", "profile", "accessibility_info", "accessibility_action",
-    "accessibility_quiescence",
+    "accessibility_quiescence", "accessibility_voiceover_focus",
     "focus", "hid", "open_url",
     "set_location", "send_notification", "delivered_notifications", "clear_delivered_notifications",
     "simulate_memory_warning", "approve", "revoke", "clear_keychain", "contacts_update",
