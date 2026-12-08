@@ -44,6 +44,8 @@ public enum SimulatorHIDError: Error, LocalizedError {
   /// An established connection to the named service has been invalidated, so nothing sent on it
   /// can arrive.
   case dtuhidConnectionInvalidated(name: String)
+  /// `dtuhidd` did not attach the hardware keyboard that Full Keyboard Access takes its commands from.
+  case dtuhidKeyboardNotAttached(detail: String)
   /// A vendor-defined report for the named virtual-machine control could not be serialized.
   case vendorReportUnserializable(source: String)
   /// A touchscreen touch was attempted on a tvOS target, which has no touchscreen.
@@ -110,6 +112,8 @@ public enum SimulatorHIDError: Error, LocalizedError {
         "dtuhidd did not answer a liveness probe in \(attempts) attempts\(detail) — the daemon is not running and launchd is not keeping it up, so every HID event sent to it would be discarded without error"
     case let .dtuhidConnectionInvalidated(name):
       return "The dtuhidd connection (\(name)) has been invalidated; events sent on it would be discarded"
+    case let .dtuhidKeyboardNotAttached(detail):
+      return "dtuhidd did not attach the hardware keyboard: \(detail)"
     case let .vendorReportUnserializable(source):
       return "Could not serialize the vendor-defined HID report for \(source)"
     case .touchUnsupportedOnAppleTV:

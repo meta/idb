@@ -60,6 +60,8 @@ actor SimulatorDigitizerHIDTransport {
   private let productFamily: ProductFamily
   private var contact = DigitizerContactTracker()
   private var twoFingerContact = DigitizerContactTracker()
+  /// Where Tab and its chords go instead of the digitizer service while Full Keyboard Access is on.
+  private let hardwareKeyboard: SimulatorHardwareKeyboard?
 
   // MARK: - Initializers
 
@@ -69,29 +71,34 @@ actor SimulatorDigitizerHIDTransport {
       connection: try await SimulatorDTUHIDConnection.connect(using: simulator.xpc, serviceName: serviceName),
       mainScreenSize: simulator.device.deviceType.mainScreenSize,
       mainScreenScale: simulator.device.deviceType.mainScreenScale,
-      productFamily: simulator.productFamily)
+      productFamily: simulator.productFamily,
+      hardwareKeyboard: SimulatorHardwareKeyboard(simulator: simulator))
   }
 
   init(
     connection: SimulatorDTUHIDConnection,
     mainScreenSize: CGSize,
     mainScreenScale: Float,
-    productFamily: ProductFamily
+    productFamily: ProductFamily,
+    hardwareKeyboard: SimulatorHardwareKeyboard? = nil
   ) {
     self.connection = connection
     self.mainScreenSize = mainScreenSize
     self.mainScreenScale = mainScreenScale
     self.productFamily = productFamily
+    self.hardwareKeyboard = hardwareKeyboard
   }
 
   // MARK: - Sends
 
   nonisolated func disconnect() {
     connection.disconnect()
+    hardwareKeyboard?.disconnect()
   }
 
   func flush() async throws {
     try await connection.flush()
+    try await hardwareKeyboard?.flush()
   }
 
   func sendTouch(
@@ -150,6 +157,26 @@ actor SimulatorDigitizerHIDTransport {
   }
 
   func sendKeyboard(direction: SimulatorHIDDirection, keyCode: UInt32) async throws {
+    if let hardwareKeyboard, let route = try hardwareKeyboard.route(direction: direction, usage: keyCode) {
+      // The router has already forgotten the modifier on the software keyboard, so it is released there
+      // first: a failed hardware send must not leave it held.
+      if route.alsoSoftware {
+        try await sendSoftwareKeyboard(direction: direction, keyCode: keyCode)
+      }
+      do {
+        for (offset, keys) in route.reports.enumerated() {
+          try await route.keyboard.send(keys: keys, sequence: route.firstSequence + offset)
+        }
+      } catch {
+        hardwareKeyboard.disconnect()
+        throw error
+      }
+      return
+    }
+    try await sendSoftwareKeyboard(direction: direction, keyCode: keyCode)
+  }
+
+  private func sendSoftwareKeyboard(direction: SimulatorHIDDirection, keyCode: UInt32) async throws {
     let state: HIDButtonState = direction == .down ? .down : .up
     try await send(
       messageType: "IndigoKeyboardButtonEvent",
@@ -159,7 +186,7 @@ actor SimulatorDigitizerHIDTransport {
   /// Sends the keyboard usage the tvOS focus engine consumes. `dtuhidd` also advertises
   /// `com.apple.coredevice.feature.remote.hid.tvremote`, whose accepted usages are undocumented.
   func sendRemoteButton(direction: SimulatorHIDDirection, button: SimulatorHIDRemoteButton) async throws {
-    try await sendKeyboard(direction: direction, keyCode: button.keyboardUsage)
+    try await sendSoftwareKeyboard(direction: direction, keyCode: button.keyboardUsage)
   }
 
   // MARK: - Sending
