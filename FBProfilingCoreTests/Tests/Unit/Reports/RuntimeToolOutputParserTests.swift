@@ -167,12 +167,14 @@ struct RuntimeToolOutputParserTests {
     }
   }
 
-  @Test(arguments: [
+  private static let sizes: [(text: String, bytes: UInt64)] = [
     ("5294 KB", UInt64(5294 * 1024)),
     ("19.0M", UInt64(19 * 1024 * 1024)),
     ("1.5G", UInt64(1.5 * 1024 * 1024 * 1024)),
     ("288", UInt64(288)),
-  ])
+  ]
+
+  @Test(arguments: sizes)
   func sizesHonourTheirSuffix(text: String, bytes: UInt64) {
     #expect(RuntimeToolOutputParser.parseSize(Substring(text)) == bytes)
   }
