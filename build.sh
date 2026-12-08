@@ -1167,11 +1167,19 @@ function test_target() {
   else
     destination=(-sdk macosx)
   fi
+  local root="$BUILD_DIRECTORY"
   # As for every other build from the companion's project: the libFBDeviceControl
   # it links carries a bridging header that explicit module scanning cannot
   # resolve from there.
   if [[ $project == Companion/idb_companion.xcodeproj ]]; then
     settings+=(SWIFT_ENABLE_EXPLICIT_MODULES=NO)
+    # The companion's test bundles build in Debug against the libraries' Release
+    # archives. A Debug build searches its own products directory first, where the
+    # generated project's test schemes leave Debug builds of the same libraries,
+    # so it would mix those with the Release ones, and the compiler stops when one
+    # library's view of another's types disagrees with its own. Products of its own
+    # keep those Debug libraries out of its search paths.
+    root="$BUILD_DIRECTORY/CompanionTests"
   fi
   # Per-test time allowances turn a hung test into a named failure in about a
   # minute; without them a single hang stalls the suite until the CI job's
@@ -1180,7 +1188,7 @@ function test_target() {
   # and the smoke tests drive a real guest, either of which can take minutes on
   # a hosted runner, so those raise their own allowance (up to the maximum here)
   # via `executionTimeAllowance`.
-  invoke_xcodebuild \
+  IDB_XCODEBUILD_ROOT="$root" invoke_xcodebuild \
     ${settings[@]+"${settings[@]}"} \
     -project "$project" \
     -scheme "$name" \

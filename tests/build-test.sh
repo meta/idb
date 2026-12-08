@@ -780,6 +780,25 @@ assert_equal "the companion's tests build with explicit modules off" 1 "$output"
 output="$(in_package "$dir" "scheme=FBControlCoreTests; $explicit_modules_off")"
 assert_equal "the generated project's tests keep Xcode's default" 0 "$output"
 
+# The companion's tests build into products of their own, apart from the Debug
+# libraries the generated project's test schemes leave in the shared ones.
+# shellcheck disable=SC2016
+products_root='
+    set +u
+    BUILD_DIRECTORY=/build
+    test_plan() {
+        case "$1" in
+            project) [ "$2" = CompanionLibTests ] && echo Companion/idb_companion.xcodeproj || echo FBSimulatorControl.xcodeproj ;;
+        esac
+    }
+    invoke_xcodebuild() { echo "${IDB_XCODEBUILD_ROOT:-unset}"; }
+    test_target "$scheme"
+'
+output="$(in_package "$dir" "scheme=CompanionLibTests; $products_root")"
+assert_equal "the companion's tests build into products of their own" /build/CompanionTests "$output"
+output="$(in_package "$dir" "scheme=FBControlCoreTests; $products_root")"
+assert_equal "the generated project's tests build into the shared products" /build "$output"
+
 # The staging benchmark links its own closure from Build/Products/Release, so
 # building it builds exactly those archives first.
 cat >> "$dir/Companion/project-deps.yml" <<'EOF'
