@@ -248,10 +248,12 @@ final class RecordRequestTranslationTests: XCTestCase {
   func testARequestForAudioAloneIsEchoedAtTheDefaultsItRecordsAt() {
     let applied = RecordRequestTranslation.appliedResponse(nil, audio: true).applied
     XCTAssertTrue(applied.audio)
+    XCTAssertFalse(applied.uncutAudio)
     XCTAssertEqual(applied.fps, 30)
     XCTAssertEqual(applied.scaleFactor, 1)
     XCTAssertEqual(applied.keyFrameRate, 4)
     XCTAssertFalse(RecordRequestTranslation.appliedResponse(nil, audio: false).applied.audio)
+    XCTAssertTrue(RecordRequestTranslation.appliedResponse(nil, audio: true, uncutAudio: true).applied.uncutAudio)
   }
 
   func testTheUncutAudioIsKeptBesideTheRecording() {

@@ -393,4 +393,134 @@ struct RecordMethodHandlerTests {
     #expect(error?.message.contains("Permission denied") == true)
     #expect(collector.elements.isEmpty)
   }
+
+  /// A remote recording that asked for uncut audio delivers the gzipped video payload first, then
+  /// the gzipped WAV in `audioData` frames.
+  @Test
+  func streamedUncutAudioFollowsTheVideoPayloadInOrder() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("record-uncut-audio-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let recorded = directory.appendingPathComponent("segment_001.mp4")
+    let audio = directory.appendingPathComponent("segment_001.wav")
+    let videoBytes = Data((0..<32 * 1024).map { UInt8(truncatingIfNeeded: $0) })
+    let audioBytes = Data((0..<24 * 1024).map { UInt8(truncatingIfNeeded: $0 &+ 7) })
+    try videoBytes.write(to: recorded)
+    try audioBytes.write(to: audio)
+
+    let collector = CollectingWriter<Idb_RecordResponse>()
+
+    try await RecordMethodHandler.deliverThenReport(
+      outputURL: recorded,
+      uncutAudioURL: audio,
+      streamingToClient: true,
+      localFilePath: "",
+      finalizeError: nil,
+      responseStream: RPCWriter(wrapping: collector),
+      logger: RecordingLogger())
+
+    var deliveredVideo = Data()
+    var deliveredAudio = Data()
+    var sawAudioData = false
+    for response in collector.elements {
+      switch response.output {
+      case let .payload(payload):
+        #expect(!sawAudioData, "video payload must precede uncut audio data")
+        deliveredVideo.append(payload.data)
+      case let .audioData(data):
+        sawAudioData = true
+        deliveredAudio.append(data)
+      default:
+        Issue.record("unexpected response output: \(String(describing: response.output))")
+      }
+    }
+    #expect(!deliveredVideo.isEmpty)
+    #expect(!deliveredAudio.isEmpty)
+    #expect(try gunzip(deliveredVideo) == videoBytes)
+    #expect(try gunzip(deliveredAudio) == audioBytes)
+  }
+
+  /// A local recording reports its file path and never streams uncut audio frames.
+  @Test
+  func localDeliveryReportsThePathWithoutStreamingUncutAudio() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("record-local-audio-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let recorded = directory.appendingPathComponent("segment_001.mp4")
+    let audio = directory.appendingPathComponent("segment_001.wav")
+    try Data(repeating: 0xAA, count: 1024).write(to: recorded)
+    try Data(repeating: 0xBB, count: 1024).write(to: audio)
+
+    let collector = CollectingWriter<Idb_RecordResponse>()
+
+    try await RecordMethodHandler.deliverThenReport(
+      outputURL: recorded,
+      uncutAudioURL: audio,
+      streamingToClient: false,
+      localFilePath: recorded.path,
+      finalizeError: nil,
+      responseStream: RPCWriter(wrapping: collector),
+      logger: RecordingLogger())
+
+    #expect(collector.elements.count == 1)
+    #expect(collector.elements.first?.payload.filePath == recorded.path)
+  }
+
+  /// If compressing the uncut audio fails, the video has already been delivered and the error
+  /// still surfaces.
+  @Test(.enabled(if: getuid() != 0, "root reads a file whatever its mode"))
+  func unreadableUncutAudioStillDeliversTheVideoFirst() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("record-unreadable-audio-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let recorded = directory.appendingPathComponent("segment_001.mp4")
+    let audio = directory.appendingPathComponent("segment_001.wav")
+    let videoBytes = Data(repeating: 0xCD, count: 8192)
+    try videoBytes.write(to: recorded)
+    try Data(repeating: 0xEF, count: 1024).write(to: audio)
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: audio.path)
+
+    let collector = CollectingWriter<Idb_RecordResponse>()
+    let error = await #expect(throws: RPCError.self) {
+      try await RecordMethodHandler.deliverThenReport(
+        outputURL: recorded,
+        uncutAudioURL: audio,
+        streamingToClient: true,
+        localFilePath: "",
+        finalizeError: nil,
+        responseStream: RPCWriter(wrapping: collector),
+        logger: RecordingLogger())
+    }
+
+    #expect(error?.message.hasPrefix("Draining operation failed with exit code 1: ") == true)
+    let deliveredVideo = collector.elements.reduce(into: Data()) { $0.append($1.payload.data) }
+    #expect(try gunzip(deliveredVideo) == videoBytes)
+  }
+
+  /// Without a video file on disk, uncut audio must not be streamed either.
+  @Test
+  func aMissingVideoSkipsStreamingUncutAudioToo() async throws {
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("record-missing-video-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let missingVideo = directory.appendingPathComponent("absent.mp4")
+    let audio = directory.appendingPathComponent("absent.wav")
+    try Data(repeating: 0xEE, count: 1024).write(to: audio)
+
+    let collector = CollectingWriter<Idb_RecordResponse>()
+    try await RecordMethodHandler.deliverThenReport(
+      outputURL: missingVideo,
+      uncutAudioURL: audio,
+      streamingToClient: true,
+      localFilePath: "",
+      finalizeError: nil,
+      responseStream: RPCWriter(wrapping: collector),
+      logger: RecordingLogger())
+
+    #expect(collector.elements.isEmpty)
+  }
 }

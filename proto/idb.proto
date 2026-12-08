@@ -1107,6 +1107,15 @@ message RecordRequest {
     // than this field ignores it: its Applied, if sent, has `audio` false,
     // and no Audio follows the recording.
     bool audio = 8;
+    // When true alongside `audio` and an empty `file_path` (a streamed
+    // recording), also stream the gzipped uncut two-channel 32-bit float WAV
+    // in `RecordResponse.audio_data` frames after the video payload, and echo
+    // `RecordResponse.Applied.uncut_audio = true`. Ignored when `file_path` is
+    // set (where the WAV is kept beside it on disk) or when `audio` is false.
+    // An older companion ignores this field, leaves `Applied.uncut_audio`
+    // false, and sends no `audio_data`; an older client leaves it false so a
+    // newer companion never sends an unknown `RecordResponse` arm.
+    bool uncut_audio = 9;
   }
   message Stop {}
   oneof control {
@@ -1129,6 +1138,10 @@ message RecordResponse {
     double compression_quality = 5;
     // True when the companion is recording audio for this request.
     bool audio = 6;
+    // True when the companion will stream the uncut WAV in `audio_data` frames
+    // after the recording's payload (a streamed recording with `audio` and
+    // `uncut_audio` both set).
+    bool uncut_audio = 7;
   }
   // One process whose sound is in a recording's audio.
   message AudioProcess {
@@ -1155,7 +1168,8 @@ message RecordResponse {
     double sample_rate = 3;
     // A two-channel, 32-bit float WAV of everything captured, uncut, written
     // beside a recording saved to the request's file_path. Empty when the
-    // recording is sent back as data, or when nothing played.
+    // recording is sent back as data (where `audio_data` carries the WAV when
+    // requested), or when nothing played.
     string wav_file_path = 4;
     repeated AudioProcess processes = 5;
     // What a process reported when it could not capture.
@@ -1170,6 +1184,10 @@ message RecordResponse {
     Applied applied = 3;
     // Sent once, after a recording with audio stops and before its payload.
     Audio audio = 4;
+    // Gzipped bytes of the uncut two-channel 32-bit float WAV, streamed after
+    // the recording's payload when the request set `audio` and `uncut_audio`
+    // with an empty `file_path` and audio played.
+    bytes audio_data = 5;
   }
 }
 

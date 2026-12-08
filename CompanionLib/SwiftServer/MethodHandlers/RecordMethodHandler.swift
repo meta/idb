@@ -74,10 +74,15 @@ struct RecordMethodHandler {
     else { throw RPCError(code: .failedPrecondition, message: "Expect start as initial request frame") }
 
     let streamingToClient = start.filePath.isEmpty
+    let streamingUncutAudio = streamingToClient && start.audio && start.uncutAudio
     let filePath = streamingToClient ? Self.stagingPath(in: target.auxillaryDirectory) : start.filePath
+    var stagedAudioPath: String?
     defer {
       if streamingToClient {
         try? FileManager.default.removeItem(atPath: filePath)
+        if let stagedAudioPath {
+          try? FileManager.default.removeItem(atPath: stagedAudioPath)
+        }
       }
     }
 
@@ -100,7 +105,8 @@ struct RecordMethodHandler {
       if encodeOptions != nil || start.audio {
         // Ahead of any payload, so a client reading the stream in order learns what it is about to
         // receive before it receives any of it.
-        try await responseStream.send(RecordRequestTranslation.appliedResponse(encodeOptions, audio: start.audio))
+        try await responseStream.send(
+          RecordRequestTranslation.appliedResponse(encodeOptions, audio: start.audio, uncutAudio: streamingUncutAudio))
       }
       _ = try await requestStream.requiredNext()
     }
@@ -110,14 +116,22 @@ struct RecordMethodHandler {
       fallbackPath: filePath,
       logger: targetLogger)
     var audioError: (any Error)?
+    var uncutAudioURL: URL?
     if let capture, finalizeError == nil {
-      let keepingAudio = !start.filePath.isEmpty
+      let mixPath = RecordRequestTranslation.audioPath(besideRecordingAt: outputURL.path)
+      if streamingUncutAudio {
+        stagedAudioPath = mixPath
+      }
+      let keepingMix = !streamingToClient || streamingUncutAudio
       do {
-        let response = try await Self.addAudio(
+        let (response, mixURL) = try await Self.addAudio(
           from: capture, to: recording,
-          mixingTo: RecordRequestTranslation.audioPath(besideRecordingAt: outputURL.path), keepingMix: keepingAudio,
+          mixingTo: mixPath, keepingMix: keepingMix, reportWavPath: !streamingToClient,
           logger: targetLogger)
         try await responseStream.send(response)
+        if streamingUncutAudio {
+          uncutAudioURL = mixURL
+        }
       } catch {
         // The video is whole without its audio, so it is still delivered.
         targetLogger.log("Recording is delivered without its audio: \(error)")
@@ -127,6 +141,7 @@ struct RecordMethodHandler {
 
     try await Self.deliverThenReport(
       outputURL: outputURL,
+      uncutAudioURL: uncutAudioURL,
       streamingToClient: streamingToClient,
       localFilePath: start.filePath,
       finalizeError: finalizeError ?? audioError,
@@ -149,11 +164,12 @@ struct RecordMethodHandler {
   }
 
   /// Stops `capture`, mixes it into `mixPath` and adds it to the stopped recording as a track, and
-  /// returns the response describing the audio. The mix is deleted afterwards unless `keepingMix`.
+  /// returns the response describing the audio together with the kept mix file, if any. The mix is
+  /// deleted afterwards unless `keepingMix`.
   static func addAudio(
     from capture: AudioCaptureSession, to recording: any VideoRecording, mixingTo mixPath: String, keepingMix: Bool,
-    logger: any ControlCoreLogger
-  ) async throws -> Idb_RecordResponse {
+    reportWavPath: Bool, logger: any ControlCoreLogger
+  ) async throws -> (response: Idb_RecordResponse, mixURL: URL?) {
     let captured = try await capture.stop(writingMixTo: mixPath)
     defer {
       if !keepingMix {
@@ -169,16 +185,20 @@ struct RecordMethodHandler {
     }
     let names = captured.processes.filter { $0.frames > 0 }.map(\.name)
     logger.log("Recorded \(placement?.frames ?? 0) frames of audio from \(names.isEmpty ? "no process" : names.joined(separator: ", "))")
-    return RecordRequestTranslation.audioResponse(
-      captured, placement: placement, keptAt: keepingMix ? captured.path : nil)
+    let response = RecordRequestTranslation.audioResponse(
+      captured, placement: placement, keptAt: keepingMix && reportWavPath ? captured.path : nil)
+    let mixURL = keepingMix ? captured.path.map(URL.init(fileURLWithPath:)) : nil
+    return (response, mixURL)
   }
 
-  /// Sends the recording, and only then reports a finalize failure.
+  /// Sends the recording (and its uncut audio WAV when requested on a streamed recording), and only
+  /// then reports a finalize failure.
   ///
   /// The order is the whole point. Reporting first aborts the RPC with the file still sitting on
   /// this host, which is how a recording that existed was lost: the caller received no bytes at all.
   static func deliverThenReport(
     outputURL: URL,
+    uncutAudioURL: URL? = nil,
     streamingToClient: Bool,
     localFilePath: String,
     finalizeError: (any Error)?,
@@ -187,11 +207,18 @@ struct RecordMethodHandler {
   ) async throws {
     if streamingToClient {
       // A finalize that failed before the file was created leaves nothing to send, and gzip would
-      // fail on the missing path with an error that hides the real one.
+      // fail on the missing path with an error that hides the real one. Uncut audio is sent only
+      // after the recording itself so a client never receives audio frames without a video.
       if FileManager.default.fileExists(atPath: outputURL.path) {
         try await FileDrainWriter.performDrain(ArchiveOperations.gzipSubprocess(forPath: outputURL.path), logger: logger) { data in
           let response = Idb_RecordResponse.with { $0.payload.data = data }
           try await responseStream.send(response)
+        }
+        if let uncutAudioURL, FileManager.default.fileExists(atPath: uncutAudioURL.path) {
+          try await FileDrainWriter.performDrain(ArchiveOperations.gzipSubprocess(forPath: uncutAudioURL.path), logger: logger) { data in
+            let response = Idb_RecordResponse.with { $0.audioData = data }
+            try await responseStream.send(response)
+          }
         }
       }
     } else {

@@ -105,12 +105,13 @@ enum RecordRequestTranslation {
   /// Echoes the resolved options (defaults filled in), and whether audio is being recorded. A request
   /// that set no option records at the defaults, and is echoed as those. No scaling reports as 1. Rate
   /// control is reported in the field the request chose; an automatic rate leaves both 0.
-  static func appliedResponse(_ options: VideoEncodeOptions?, audio: Bool) -> Idb_RecordResponse {
+  static func appliedResponse(_ options: VideoEncodeOptions?, audio: Bool, uncutAudio: Bool = false) -> Idb_RecordResponse {
     let options = options ?? VideoEncodeOptions(framesPerSecond: nil, rateControl: nil, scaleFactor: nil, keyFrameRate: nil)
     return Idb_RecordResponse.with {
       $0.output = .applied(
         .with {
           $0.audio = audio
+          $0.uncutAudio = uncutAudio
           $0.fps = UInt64(options.framesPerSecond ?? defaultFramesPerSecond)
           $0.scaleFactor = options.scaleFactor ?? 1
           $0.keyFrameRate = options.keyFrameRate
