@@ -49,6 +49,13 @@ private func record(_ record: FBHealthAuthorizationRecord) -> BridgeHealthRecord
     readingAuthorizationAllowed: flag(record.readingAuthorizationAllowed))
 }
 
+/// healthd did not answer in time, so nothing about the stage's outcome is known: the answer says so, and the
+/// command fails, from the command line as well as in the frame.
+private func reportTimeout(_ action: BridgeHealthAnswer.Action, bundleID: String, error: String, output: BridgeOutput?) -> Int {
+  printHealthJSON(.timedOut(action: action, bundleID: bundleID, error: error), output: output)
+  return output?.failure(error) ?? 1
+}
+
 private func writeAction(_ name: String) -> BridgeHealthAnswer.WriteAction {
   name == "revoke" ? .revoke : .approve
 }
@@ -84,9 +91,8 @@ private func handleSetAction(
   // Seed first: the daemon drops status writes for unseen bundle/type pairs.
   let seed = try client.seedAuthorization(forBundleIdentifier: bundleID, selection: selection)
 
-  if let sink, seed.status == .timedOut {
-    sink.write(.health(.timedOut(action: actionName == "revoke" ? .revoke : .approve, bundleID: bundleID, error: "Health seed timed out")))
-    return sink.failure("Health seed timed out")
+  if seed.status == .timedOut {
+    return reportTimeout(actionName == "revoke" ? .revoke : .approve, bundleID: bundleID, error: "Health seed timed out", output: sink)
   }
   let write = try client.setAuthorizationForBundleIdentifier(bundleID, selection: selection, status: statusCode)
   guard let set = write.operation else {
@@ -95,9 +101,8 @@ private func handleSetAction(
       output: sink)
     return sink?.failure(BridgeHealthAnswer.noAuthorizationSpellingError) ?? 1
   }
-  if let sink, set.status == .timedOut {
-    sink.write(.health(.timedOut(action: actionName == "revoke" ? .revoke : .approve, bundleID: bundleID, error: "Health authorization write timed out")))
-    return sink.failure("Health authorization write timed out")
+  if set.status == .timedOut {
+    return reportTimeout(actionName == "revoke" ? .revoke : .approve, bundleID: bundleID, error: "Health authorization write timed out", output: sink)
   }
   let seedError = try seed.readErrorValue() as? String
   let setError = try set.readErrorValue() as? String
@@ -114,9 +119,8 @@ private func handleSetAction(
 
 private func handleClearAction(client: FBHealthSettingsClient, bundleID: String, sink: BridgeOutput?) throws -> Int {
   let result = try client.clearAuthorization(forBundleIdentifier: bundleID)
-  if let sink, result.status == .timedOut {
-    sink.write(.health(.timedOut(action: .clear, bundleID: bundleID, error: "Health clear timed out")))
-    return sink.failure("Health clear timed out")
+  if result.status == .timedOut {
+    return reportTimeout(.clear, bundleID: bundleID, error: "Health clear timed out", output: sink)
   }
   let clearError = try result.readErrorValue() as? String
   printHealthJSON(.clear(bundleID: bundleID, ok: result.success, error: clearError), output: sink)
@@ -128,9 +132,8 @@ private func handleClearAction(client: FBHealthSettingsClient, bundleID: String,
 
 private func handleListAction(client: FBHealthSettingsClient, bundleID: String, sink: BridgeOutput?) throws -> Int {
   let result = try client.fetchRecords(forBundleIdentifier: bundleID)
-  if let sink, result.status == .timedOut {
-    sink.write(.health(.timedOut(action: .list, bundleID: bundleID, error: "Health list timed out")))
-    return sink.failure("Health list timed out")
+  if result.status == .timedOut {
+    return reportTimeout(.list, bundleID: bundleID, error: "Health list timed out", output: sink)
   }
   let records = try result.readRecords().map(record)
   let fetchError = try result.readErrorValue() as? String

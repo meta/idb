@@ -274,25 +274,26 @@ final class HealthMutationTests: XCTestCase {
     }
   }
 
-  func testOmittedCompletionsPreserveCurrentTimeoutResults() throws {
-    for omitted in ["seed", "set", "clear", "list"] {
+  // A stage healthd never answers is reported as timed out, as the frame reports it, rather than read as if it had
+  // completed: a list with no records, or a write that went on to its next stage.
+  func testACommandLineStageThatTimesOutReportsTheTimeout() throws {
+    let timeouts = [
+      "seed": "Health seed timed out", "set": "Health authorization write timed out", "clear": "Health clear timed out",
+      "list": "Health list timed out",
+    ]
+    for (omitted, error) in timeouts {
       let runtime = runtimeWithType()
       runtime.omittedCompletion = omitted
       let action = ["seed", "set"].contains(omitted) ? "approve" : omitted
       let (status, output) = try run(runtime, action: action, types: ["step"])
-      XCTAssertEqual(status, omitted == "list" ? 0 : 1)
-      if action == "approve" {
-        XCTAssertEqual(
-          output,
-          [
-            "action": "approve", "bundleID": bundleID, "ok": false,
-            "resolvedTypes": ["step"], "unresolvedTypes": [],
-          ] as NSDictionary)
+      XCTAssertEqual(status, 1, omitted)
+      XCTAssertEqual(
+        output, ["action": action, "bundleID": bundleID, "ok": false, "error": error, "completionStatus": "timedOut"] as NSDictionary,
+        omitted)
+      if omitted == "seed" {
+        XCTAssertEqual(runtime.operations as NSArray, ["healthStore", "authorizationStore", "seed"] as NSArray)
+      } else if omitted == "set" {
         XCTAssertEqual(runtime.operations as NSArray, ["healthStore", "authorizationStore", "seed", "setModern"] as NSArray)
-      } else if action == "clear" {
-        XCTAssertEqual(output, ["action": "clear", "bundleID": bundleID, "ok": false] as NSDictionary)
-      } else {
-        XCTAssertEqual(output, ["action": "list", "bundleID": bundleID, "ok": true, "records": []] as NSDictionary)
       }
     }
   }
