@@ -158,7 +158,9 @@ struct SimulatorKeyboardHIDTransportTests {
 
     // The two can resume from the shared attach in either order; the later state is always the last written.
     let messages = await peer.received(atLeast: 2)
-    #expect(messages.map(Self.request).filter { $0 == "createService" }.count == 1)
+    let requests: [String?] = messages.map(Self.request)
+    let attaches: Int = requests.filter { $0 == "createService" }.count
+    #expect(attaches == 1)
     #expect(messages.last.flatMap(Self.report) == UniversalHIDKeyboardReport(keys: [0x2B, 0x0B]).data)
   }
 
