@@ -48,7 +48,10 @@ def runtime(
         "isAvailable": available,
         "identifier": f"com.apple.CoreSimulator.SimRuntime.{platform}-"
         + version.replace(".", "-"),
-        "supportedDeviceTypes": [device_type(name) for name in device_types or []],
+        "supportedDeviceTypes": [
+            device_type(name)
+            for name in (["iPhone 17"] if device_types is None else device_types)
+        ],
     }
 
 
@@ -95,6 +98,29 @@ class NewestRuntimeTests(unittest.TestCase):
     def test_reports_when_there_is_no_ios_runtime(self) -> None:
         with self.assertRaises(NoSimulatorError):
             newest_runtime([runtime("26.0", platform="tvOS")])
+
+    def test_passes_over_a_runtime_of_the_same_version_for_one_unnumbered_iphone(
+        self,
+    ) -> None:
+        # Xcode 27.2 installs iOS 27.2 twice: once for the iPhone Duo alone.
+        duo = runtime("27.2", device_types=["iPhone Duo"])
+        phones = runtime("27.2", device_types=["iPhone 17", "iPhone 18 Pro"])
+        for listed in ([duo, phones], [phones, duo]):
+            with self.subTest(first=listed[0]["supportedDeviceTypes"][0]["name"]):
+                self.assertIs(newest_runtime(listed), phones)
+
+    def test_falls_back_to_an_older_runtime_when_the_newest_has_no_numbered_iphone(
+        self,
+    ) -> None:
+        chosen = newest_runtime(
+            [runtime("27.2", device_types=["iPhone Duo"]), runtime("27.1")]
+        )
+
+        self.assertEqual(chosen["version"], "27.1")
+
+    def test_reports_when_no_runtime_supports_a_numbered_iphone(self) -> None:
+        with self.assertRaisesRegex(NoSimulatorError, "iOS 27.2"):
+            newest_runtime([runtime("27.2", device_types=["iPhone Duo"])])
 
 
 class NewestIPhoneTests(unittest.TestCase):

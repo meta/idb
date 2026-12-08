@@ -34,6 +34,11 @@ def _version(runtime: dict[str, Any]) -> tuple[int, ...]:
 
 
 def newest_runtime(runtimes: list[dict[str, Any]]) -> dict[str, Any]:
+    """The newest available iOS runtime that supports a numbered iPhone.
+
+    An Xcode can install two runtimes of one version, one of them for a single device
+    such as the iPhone Duo, and simctl lists them in no fixed order.
+    """
     available = [
         runtime
         for runtime in runtimes
@@ -42,7 +47,13 @@ def newest_runtime(runtimes: list[dict[str, Any]]) -> dict[str, Any]:
     ]
     if not available:
         raise NoSimulatorError("No iOS runtime is available")
-    return max(available, key=_version)
+    usable = [runtime for runtime in available if _numbered_iphones(runtime)]
+    if not usable:
+        raise NoSimulatorError(
+            "No available iOS runtime supports a numbered iPhone: "
+            + ", ".join(sorted(str(runtime.get("name")) for runtime in available))
+        )
+    return max(usable, key=_version)
 
 
 def _rank(name: str) -> tuple[int, bool] | None:
@@ -53,12 +64,18 @@ def _rank(name: str) -> tuple[int, bool] | None:
     return (int(match.group(1)), match.group(2) is None)
 
 
-def newest_iphone(runtime: dict[str, Any]) -> dict[str, Any]:
-    ranked = [
+def _numbered_iphones(
+    runtime: dict[str, Any],
+) -> list[tuple[tuple[int, bool], dict[str, Any]]]:
+    return [
         (rank, device_type)
         for device_type in runtime.get("supportedDeviceTypes", [])
         if (rank := _rank(str(device_type.get("name", "")))) is not None
     ]
+
+
+def newest_iphone(runtime: dict[str, Any]) -> dict[str, Any]:
+    ranked = _numbered_iphones(runtime)
     if not ranked:
         raise NoSimulatorError(
             f"{runtime.get('name')} supports no numbered iPhone device type"
