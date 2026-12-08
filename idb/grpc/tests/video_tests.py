@@ -6,7 +6,10 @@
 
 
 import asyncio
+import os
+import tempfile
 from collections.abc import AsyncIterator
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from grpclib.const import Status
@@ -28,7 +31,12 @@ from idb.grpc.idb_pb2 import (
     VideoStreamResponse,
 )
 from idb.grpc.tests.stream_test_support import make_client, ScriptedStream
-from idb.grpc.video import generate_video_bytes
+from idb.grpc.video import (
+    audio_path_beside,
+    distinct_audio_path_beside,
+    generate_audio_bytes,
+    generate_video_bytes,
+)
 from idb.utils.testing import TestCase
 
 
@@ -516,3 +524,186 @@ class VideoTests(TestCase):
         ]
         self.assertEqual(chunks, [b"first"])
         self.assertEqual([description.frames for description in audio], [96_000])
+
+    def test_audio_path_beside_replaces_extension_with_wav(self) -> None:
+        self.assertEqual(
+            audio_path_beside("/tmp/run/screen.mp4"), "/tmp/run/screen.wav"
+        )
+        self.assertEqual(
+            audio_path_beside("/tmp/run/screen.webm"), "/tmp/run/screen.wav"
+        )
+        self.assertEqual(audio_path_beside("/tmp/run/screen"), "/tmp/run/screen.wav")
+        self.assertEqual(
+            audio_path_beside("/tmp/run.d/screen.mov"), "/tmp/run.d/screen.wav"
+        )
+        self.assertEqual(audio_path_beside("-"), "-.wav")
+        self.assertEqual(
+            distinct_audio_path_beside("/tmp/run/screen.mp4"), "/tmp/run/screen.wav"
+        )
+        self.assertIsNone(distinct_audio_path_beside("/tmp/run/screen.wav"))
+        self.assertIsNone(distinct_audio_path_beside("/tmp/run/screen.WAV"))
+
+    async def test_streamed_uncut_audio_is_requested_saved_and_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            video_path = os.path.join(tmpdir, "video-run.webm")
+            wav_path = os.path.join(tmpdir, "video-run.wav")
+            applied = _echo(fps=30, audio=True, uncut_audio=True)
+            described = RecordResponse(
+                audio=RecordResponse.Audio(
+                    offset=-0.25,
+                    frames=96_000,
+                    sample_rate=48_000,
+                    wav_file_path="",
+                )
+            )
+            stream = ScriptedStream[RecordResponse](
+                applied,
+                described,
+                _payload(b"vid1"),
+                _payload(b"vid2"),
+                RecordResponse(audio_data=b"wav1"),
+                RecordResponse(audio_data=b"wav2"),
+            )
+            client, _ = make_client("record", stream, is_local=False)
+            publications: list[tuple[str, list[bytes]]] = []
+
+            async def publish(
+                chunks: AsyncIterator[bytes],
+                output_path: str,
+                publication_log: list[tuple[str, list[bytes]]] = publications,
+            ) -> None:
+                collected = [chunk async for chunk in chunks]
+                with open(output_path, "wb") as out:
+                    out.write(b"".join(collected))
+                publication_log.append((output_path, collected))
+
+            stop = asyncio.Event()
+            stop.set()
+            with patch("idb.grpc.client.drain_gzip_decompress", new=publish):
+                audio = await client.record_video(
+                    stop=stop, output_file=video_path, audio=True
+                )
+
+            start = stream.transcript[0][1].start
+            self.assertEqual(
+                start,
+                RecordRequest.Start(file_path="", audio=True, uncut_audio=True),
+            )
+            self.assertEqual(publications[0], (video_path, [b"vid1", b"vid2"]))
+            self.assertEqual(publications[1][1], [b"wav1", b"wav2"])
+            self.assertEqual(Path(video_path).read_bytes(), b"vid1vid2")
+            self.assertEqual(Path(wav_path).read_bytes(), b"wav1wav2")
+            self.assertEqual(
+                sorted(os.listdir(tmpdir)), ["video-run.wav", "video-run.webm"]
+            )
+            assert audio is not None
+            self.assertEqual(audio.wav_file_path, wav_path)
+            self.assertEqual(audio.frames, 96_000)
+            client.logger.warning.assert_not_called()
+
+            # A failure or cancellation while decompressing uncut audio must neither leave a
+            # partial temp file behind nor delete a pre-existing sibling WAV.
+            for failure in (IdbException("corrupt wav"), asyncio.CancelledError()):
+                Path(wav_path).write_bytes(b"previous wav")
+                failing_stream = ScriptedStream[RecordResponse](
+                    applied,
+                    described,
+                    _payload(b"vid3"),
+                    RecordResponse(audio_data=b"bad"),
+                )
+                failing_client, _ = make_client(
+                    "record", failing_stream, is_local=False
+                )
+
+                async def fail_on_audio(
+                    chunks: AsyncIterator[bytes],
+                    output_path: str,
+                    err: BaseException = failure,
+                ) -> None:
+                    collected = [chunk async for chunk in chunks]
+                    Path(output_path).write_bytes(b"".join(collected))
+                    if output_path != video_path:
+                        raise err
+
+                with (
+                    patch("idb.grpc.client.drain_gzip_decompress", new=fail_on_audio),
+                    self.assertRaises(type(failure)),
+                ):
+                    await failing_client.record_video(
+                        stop=stop, output_file=video_path, audio=True
+                    )
+                self.assertEqual(Path(video_path).read_bytes(), b"vid3")
+                self.assertEqual(Path(wav_path).read_bytes(), b"previous wav")
+                self.assertEqual(
+                    sorted(os.listdir(tmpdir)), ["video-run.wav", "video-run.webm"]
+                )
+
+    async def test_remote_audio_without_streamed_wav_leaves_wav_path_none(self) -> None:
+        # An older companion ignores `uncut_audio` and sends only video payload.
+        stream = ScriptedStream[RecordResponse](
+            _echo(fps=30, audio=True),
+            RecordResponse(
+                audio=RecordResponse.Audio(
+                    offset=0.0, frames=48_000, sample_rate=48_000, wav_file_path=""
+                )
+            ),
+            _payload(b"vid1"),
+        )
+        client, _ = make_client("record", stream, is_local=False)
+        publications: list[tuple[str, list[bytes]]] = []
+
+        async def publish(
+            chunks: AsyncIterator[bytes],
+            output_path: str,
+            publication_log: list[tuple[str, list[bytes]]] = publications,
+        ) -> None:
+            publication_log.append((output_path, [chunk async for chunk in chunks]))
+
+        stop = asyncio.Event()
+        stop.set()
+        with patch("idb.grpc.client.drain_gzip_decompress", new=publish):
+            audio = await client.record_video(
+                stop=stop, output_file="out.mp4", audio=True
+            )
+
+        self.assertEqual(publications, [("out.mp4", [b"vid1"])])
+        assert audio is not None
+        self.assertIsNone(audio.wav_file_path)
+        client.logger.warning.assert_called_once()
+
+        # A `.WAV` output would collide with the sibling `.wav` on case-insensitive macOS filesystems,
+        # so the client neither requests uncut audio nor overwrites the video if frames still arrive.
+        stream = ScriptedStream[RecordResponse](
+            _echo(fps=30, audio=True),
+            RecordResponse(
+                audio=RecordResponse.Audio(
+                    offset=0.0, frames=48_000, sample_rate=48_000, wav_file_path=""
+                )
+            ),
+            _payload(b"vid1"),
+            RecordResponse(audio_data=b"wav1"),
+        )
+        client, _ = make_client("record", stream, is_local=False)
+        publications.clear()
+        with patch("idb.grpc.client.drain_gzip_decompress", new=publish):
+            audio = await client.record_video(
+                stop=stop, output_file="/tmp/rec.WAV", audio=True
+            )
+        self.assertEqual(
+            stream.transcript[0][1].start,
+            RecordRequest.Start(file_path="", audio=True, uncut_audio=False),
+        )
+        self.assertEqual(publications, [("/tmp/rec.WAV", [b"vid1"])])
+        assert audio is not None
+        self.assertIsNone(audio.wav_file_path)
+
+    async def test_generate_audio_bytes_rejects_video_payload_after_audio_data(
+        self,
+    ) -> None:
+        with self.assertRaisesRegex(IdbException, "video payload after uncut audio"):
+            _ = [
+                chunk
+                async for chunk in generate_audio_bytes(
+                    _stream(_payload(b"late")), [b"wav1"]
+                )
+            ]

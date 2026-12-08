@@ -6,6 +6,7 @@
 
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from typing import Protocol
 
@@ -81,37 +82,67 @@ class RecordResponses:
         received: "asyncio.Future[RecordResponse | None]",
         stream: RecordStream,
     ) -> None:
-        self._early = early
-        self._received = received
+        self._early = list(early)
+        self._received: asyncio.Future[RecordResponse | None] | None = received
         self._stream = stream
         # Whether every response was read, so the call's trailers have arrived.
         self.exhausted = False
 
-    def __aiter__(self) -> AsyncIterator[RecordResponse]:
-        return self._responses()
+    def __aiter__(self) -> "RecordResponses":
+        return self
 
-    async def _responses(self) -> AsyncIterator[RecordResponse]:
-        for response in self._early:
-            yield response
-        response = await self._received
-        while response is not None:
-            yield response
+    async def __anext__(self) -> RecordResponse:
+        if self.exhausted:
+            raise StopAsyncIteration
+        if self._early:
+            return self._early.pop(0)
+        if self._received is not None:
+            received = self._received
+            self._received = None
+            response = await received
+        else:
             response = await self._stream.recv_message()
-        self.exhausted = True
+        if response is None:
+            self.exhausted = True
+            raise StopAsyncIteration
+        return response
 
     async def aclose(self) -> None:
-        await _cancel(self._received)
+        if self._received is not None:
+            received = self._received
+            self._received = None
+            await _cancel(received)
+
+
+def audio_path_beside(output_file: str) -> str:
+    """Where the uncut audio of a recording saved to `output_file` is kept: beside it, as a WAV."""
+    stem, _ = os.path.splitext(output_file)
+    return f"{stem}.wav"
+
+
+def distinct_audio_path_beside(output_file: str) -> str | None:
+    """The sibling `.wav` path for `output_file`, or None when it would collide with `output_file`
+    (including case-insensitively, such as `.WAV` on macOS)."""
+    if os.path.splitext(output_file)[1].lower() == ".wav":
+        return None
+    candidate = audio_path_beside(output_file)
+    return None if candidate.lower() == output_file.lower() else candidate
 
 
 async def generate_video_bytes(
     stream: AsyncIterator[RecordResponse],
     applied: list[RecordResponse.Applied] | None = None,
     audio: list[RecordResponse.Audio] | None = None,
+    first_audio_data: list[bytes] | None = None,
 ) -> AsyncIterator[bytes]:
     """Yields the recorded bytes. The companion precedes them with the encode options it resolved
     when the request asked for any, and with a description of the audio when it recorded some;
     those frames carry no video, so they are collected into `applied` and `audio` rather than
-    yielded as empty chunks."""
+    yielded as empty chunks.
+
+    When `first_audio_data` is given, stops at the first `audio_data` frame and stores it there
+    so the caller can finish decompressing the video and then stream the uncut WAV from the same
+    response iterator."""
     async for response in stream:
         output = response.WhichOneof("output")
         if output == "applied":
@@ -122,14 +153,37 @@ async def generate_video_bytes(
                 audio.append(response.audio)
         elif output == "payload":
             yield response.payload.data
+        elif output == "audio_data":
+            if first_audio_data is not None:
+                first_audio_data.append(response.audio_data)
+                return
 
 
-def recorded_audio_from_grpc(audio: RecordResponse.Audio) -> RecordedAudio:
+async def generate_audio_bytes(
+    stream: AsyncIterator[RecordResponse],
+    initial: list[bytes],
+) -> AsyncIterator[bytes]:
+    """Yields the gzipped uncut-audio WAV chunks that follow a streamed video payload."""
+    for chunk in initial:
+        yield chunk
+    async for response in stream:
+        output = response.WhichOneof("output")
+        if output == "audio_data":
+            yield response.audio_data
+        elif output == "payload":
+            raise IdbException(
+                "The companion sent video payload after uncut audio data"
+            )
+
+
+def recorded_audio_from_grpc(
+    audio: RecordResponse.Audio, *, wav_file_path: str | None = None
+) -> RecordedAudio:
     return RecordedAudio(
         offset=audio.offset,
         frames=audio.frames,
         sample_rate=audio.sample_rate,
-        wav_file_path=audio.wav_file_path or None,
+        wav_file_path=wav_file_path or audio.wav_file_path or None,
         processes=[
             RecordedAudioProcess(
                 pid=process.pid,

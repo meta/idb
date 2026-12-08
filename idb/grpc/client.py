@@ -218,7 +218,15 @@ from idb.grpc.stream import (
     stop_wrapper,
 )
 from idb.grpc.target import companion_to_py, target_to_py
-from idb.grpc.video import generate_video_bytes, recorded_audio_from_grpc, wait_for_stop
+from idb.grpc.video import (
+    distinct_audio_path_beside,
+    generate_audio_bytes,
+    generate_video_bytes,
+    recorded_audio_from_grpc,
+    RecordResponses,
+    RecordStream,
+    wait_for_stop,
+)
 from idb.grpc.xctest import (
     make_request,
     make_results,
@@ -1707,8 +1715,14 @@ class Client(ClientBase):
     ) -> RecordedAudio | None:
         self.logger.info("Starting connection to backend")
         requested_encode_options = any([fps, scale_factor, bitrate, key_frame_rate])
+        requested_uncut_audio = (
+            audio
+            and not self.is_local
+            and distinct_audio_path_beside(output_file) is not None
+        )
         applied: list[RecordResponse.Applied] = []
         recorded_audio: list[RecordResponse.Audio] = []
+        wav_path: str | None = None
         async with self.stub.record.open() as stream:
             if self.is_local:
                 self.logger.info(
@@ -1729,6 +1743,7 @@ class Client(ClientBase):
                         avg_bitrate=bitrate or 0,
                         key_frame_rate=key_frame_rate or 0,
                         audio=audio,
+                        uncut_audio=requested_uncut_audio,
                     )
                 )
             )
@@ -1750,20 +1765,9 @@ class Client(ClientBase):
                         else:
                             break
                 else:
-                    self.logger.info(f"Decompressing gzip to {output_file}")
-                    try:
-                        await drain_gzip_decompress(
-                            generate_video_bytes(responses, applied, recorded_audio),
-                            output_path=output_file,
-                        )
-                    except IdbException:
-                        # A companion that could not finish the recording sends no file, so gunzip
-                        # fails on nothing, and the companion's error says why. Its trailers are
-                        # read only once every response was, as it sends them only then.
-                        if responses.exhausted:
-                            await stream.recv_trailing_metadata()
-                        raise
-                    self.logger.info(f"Finished decompression to {output_file}")
+                    wav_path = await self._receive_remote_recording(
+                        stream, responses, output_file, applied, recorded_audio
+                    )
             finally:
                 await responses.aclose()
         if requested_encode_options and not applied:
@@ -1778,7 +1782,70 @@ class Client(ClientBase):
                 f"The companion recorded no audio: it predates audio recording, so {output_file} "
                 "holds video alone"
             )
-        return recorded_audio_from_grpc(recorded_audio[0])
+        if requested_uncut_audio and not any(echo.uncut_audio for echo in applied):
+            self.logger.warning(
+                "The companion did not confirm streaming uncut audio, so it predates "
+                "uncut-audio streaming and only the recording's audio track was kept"
+            )
+        return recorded_audio_from_grpc(recorded_audio[0], wav_file_path=wav_path)
+
+    async def _receive_remote_recording(
+        self,
+        stream: RecordStream,
+        responses: RecordResponses,
+        output_file: str,
+        applied: list[RecordResponse.Applied],
+        recorded_audio: list[RecordResponse.Audio],
+    ) -> str | None:
+        first_audio_data: list[bytes] = []
+        self.logger.info(f"Decompressing gzip to {output_file}")
+        try:
+            await drain_gzip_decompress(
+                generate_video_bytes(
+                    responses, applied, recorded_audio, first_audio_data
+                ),
+                output_path=output_file,
+            )
+        except IdbException:
+            # A companion that could not finish the recording sends no file, so gunzip
+            # fails on nothing, and the companion's error says why. Its trailers are
+            # read only once every response was, as it sends them only then.
+            if responses.exhausted:
+                await stream.recv_trailing_metadata()
+            raise
+        self.logger.info(f"Finished decompression to {output_file}")
+        if not first_audio_data:
+            return None
+        candidate_wav = distinct_audio_path_beside(output_file)
+        if candidate_wav is None or not any(echo.uncut_audio for echo in applied):
+            async for _ in generate_audio_bytes(responses, first_audio_data):
+                pass
+            return None
+        self.logger.info(f"Decompressing uncut audio to {candidate_wav}")
+        # Stage beside the destination and replace atomically so cancellation or a failed
+        # stream never leaves a partial WAV or removes a pre-existing sibling WAV.
+        fd, staged_wav = tempfile.mkstemp(
+            dir=os.path.dirname(candidate_wav) or ".",
+            prefix=f".{os.path.basename(candidate_wav)}.",
+            suffix=".part",
+        )
+        os.close(fd)
+        try:
+            await drain_gzip_decompress(
+                generate_audio_bytes(responses, first_audio_data),
+                output_path=staged_wav,
+            )
+            os.replace(staged_wav, candidate_wav)
+        except BaseException as exc:
+            try:
+                os.unlink(staged_wav)
+            except OSError:
+                pass
+            if isinstance(exc, IdbException) and responses.exhausted:
+                await stream.recv_trailing_metadata()
+            raise
+        self.logger.info(f"Finished decompressing uncut audio to {candidate_wav}")
+        return candidate_wav
 
     @log_and_handle_exceptions("video_stream")
     async def stream_video(
