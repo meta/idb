@@ -407,6 +407,7 @@ class InteractiveOutputTests(TestCase):
         ordered = InstalledTestInfo(
             bundle_id="com.example.Tests",
             name="ExampleTests",
+            # pyrefly: ignore [invalid-cast]
             architectures=cast(set[str], ["arm64", "x86_64"]),
         )
         fallback = InstalledTestInfo(
