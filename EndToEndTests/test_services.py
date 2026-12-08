@@ -39,6 +39,10 @@ NOTIFICATION_STORE_TIMEOUT_SECONDS = 300.0
 # A list can take over 30s, when the system doesn't answer idb and it reads
 # the store instead, so a wait for the list to change allows for a few.
 NOTIFICATION_LIST_TIMEOUT_SECONDS = 120.0
+# healthd opens its database a while after the simulator boots, over a minute
+# after `simctl bootstatus` returns on iOS 27, and a Health read times out until
+# it has.
+HEALTHD_START_TIMEOUT_SECONDS = 300.0
 
 
 def _retained_notifications(text: str) -> list[tuple[str, str]]:
@@ -52,8 +56,28 @@ def _retained_notifications(text: str) -> list[tuple[str, str]]:
 
 
 class ServiceTests(IdbEndToEndTestCase):
+    async def wait_for_healthd(self, bundle_id: str) -> None:
+        async def answers() -> None:
+            completed = await self.simctl.run(
+                "spawn",
+                self.udid,
+                str(self.environment.guest_binary),
+                "health",
+                "list",
+                bundle_id,
+            )
+            if json.loads(completed.stdout).get("completionStatus") == "timedOut":
+                raise NotReady(completed.text.strip())
+
+        await wait_until(
+            "healthd did not answer a Health list",
+            HEALTHD_START_TIMEOUT_SECONDS,
+            answers,
+        )
+
     async def test_guest_health_list_reports_no_records_for_a_new_app(self) -> None:
         bundle_id = await self.install_fixture_app()
+        await self.wait_for_healthd(bundle_id)
         listed = json.loads((await self.guest("health", "list", bundle_id)).stdout)
         self.assertEqual(
             listed,
@@ -68,6 +92,7 @@ class ServiceTests(IdbEndToEndTestCase):
 
     async def test_guest_rpc_answers_reads_as_the_verbs_do(self) -> None:
         bundle_id = await self.install_fixture_app()
+        await self.wait_for_healthd(bundle_id)
         cases = [
             (
                 {"health": {"action": {"list": {"bundleID": bundle_id}}}},
