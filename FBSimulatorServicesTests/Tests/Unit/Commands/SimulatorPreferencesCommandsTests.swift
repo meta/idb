@@ -28,6 +28,50 @@ struct SimulatorPreferencesCommandsTests {
   }
 }
 
+@Suite("Full Keyboard Access save wait")
+struct FullKeyboardAccessSaveWaitTests {
+
+  @Test("A preferences file that already shows the change is saved at once")
+  func savedAtOnce() async throws {
+    let start = Date()
+    let persistence = try await SimulatorPreferencesCommands.awaitSavedFullKeyboardAccess(timeout: 2, interval: 0.01) { true }
+    #expect(persistence == .saved)
+    #expect(Date().timeIntervalSince(start) < 1)
+  }
+
+  @Test("A file the preferences daemon writes late, but within the bound, is waited for")
+  func slowFlush() async throws {
+    let start = Date()
+    let persistence = try await SimulatorPreferencesCommands.awaitSavedFullKeyboardAccess(timeout: 2, interval: 0.01) {
+      Date().timeIntervalSince(start) >= 0.3
+    }
+    #expect(persistence == .saved)
+    #expect(Date().timeIntervalSince(start) >= 0.3)
+  }
+
+  @Test("A change the guest read back but the file has not caught up with is applied, not a failure")
+  func guestConfirmedHostLate() async throws {
+    let start = Date()
+    let persistence = try await SimulatorPreferencesCommands.awaitSavedFullKeyboardAccess(timeout: 0.3, interval: 0.01) { false }
+    #expect(persistence == .appliedNotSaved)
+    #expect(Date().timeIntervalSince(start) >= 0.3)
+  }
+
+  @Test("Cancellation still ends the wait with an error")
+  func cancellation() async {
+    let wait = Task {
+      try await SimulatorPreferencesCommands.awaitSavedFullKeyboardAccess(timeout: 10, interval: 0.01) { false }
+    }
+    wait.cancel()
+    await #expect(throws: CancellationError.self) { try await wait.value }
+  }
+
+  @Test("The bound outlasts the slowest save seen")
+  func bound() {
+    #expect(SimulatorPreferencesCommands.fullKeyboardAccessSaveTimeout > 14.5)
+  }
+}
+
 @Suite("Simulator settings stream")
 struct SimulatorSettingsPublisherTests {
 

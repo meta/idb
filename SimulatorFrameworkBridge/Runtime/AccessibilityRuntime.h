@@ -312,6 +312,7 @@ typedef NS_ENUM(NSUInteger, FBAXDeviceSetting) {
   FBAXDeviceSettingButtonShapes,
   FBAXDeviceSettingVoiceOver,
   FBAXDeviceSettingIncreaseContrast,
+  FBAXDeviceSettingFullKeyboardAccess,
 };
 
 /** How a device-setting read or write-readback turned out. */

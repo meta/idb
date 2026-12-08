@@ -94,6 +94,9 @@ public struct SimulatorPreferencesCommands {
       try await setAccessibilitySetting(.buttonShapes, enabled: enabled)
     case let .voiceOver(enabled):
       try await setAccessibilitySetting(.voiceOver, enabled: enabled)
+    case let .fullKeyboardAccess(enabled):
+      try await setAccessibilitySetting(.fullKeyboardAccess, enabled: enabled)
+      try await awaitSavedFullKeyboardAccess(enabled)
     case let .autoFillPasswords(enabled):
       try await setPreferenceBacked(.autoFillPasswords, value: enabled ? "true" : "false", type: "bool")
     case let .appearance(appearance):
@@ -139,7 +142,7 @@ public struct SimulatorPreferencesCommands {
       return (try await currentContentSizeCategory()).argumentName ?? "large"
     case .increaseContrast:
       return try currentIncreaseContrastEnabled() ? "enabled" : "disabled"
-    case .reduceMotion, .reduceTransparency, .buttonShapes, .voiceOver:
+    case .reduceMotion, .reduceTransparency, .buttonShapes, .voiceOver, .fullKeyboardAccess:
       return try await currentAccessibilitySettingEnabled(key) ? "enabled" : "disabled"
     case .hardwareKeyboard, .slowAnimations:
       // Set-only (SimDevice API / Darwin notification with no getter); no readable current value.
@@ -262,6 +265,53 @@ public struct SimulatorPreferencesCommands {
         expected: enabled,
         actual: actual)
     }
+  }
+
+  /// What `set full-keyboard-access` saw of a change the guest had already read back.
+  enum FullKeyboardAccessPersistence {
+    /// The simulator's preferences file shows the change, so the hardware-keyboard routing of Tab sees it.
+    case saved
+    /// The guest read the change back, but the preferences file did not show it within the bound.
+    case appliedNotSaved
+  }
+
+  /// How long `set full-keyboard-access` waits for the preferences file. The simulator's preferences daemon
+  /// writes `com.apple.Accessibility` on its own schedule, and a synchronize does not hurry it: its writes have
+  /// been seen to land 4 to 14.5 s after the change.
+  static let fullKeyboardAccessSaveTimeout: TimeInterval = 20
+
+  /// Waits until `isSaved` reports the change in the preferences file, or `timeout` passes.
+  static func awaitSavedFullKeyboardAccess(
+    timeout: TimeInterval,
+    interval: TimeInterval = 0.1,
+    isSaved: @escaping () -> Bool
+  ) async throws -> FullKeyboardAccessPersistence {
+    do {
+      try await pollUntilTrue(
+        on: DispatchQueue.global(),
+        interval: interval,
+        deadline: PollDeadline(timeout: timeout, waitingFor: "the simulator to save Full Keyboard Access"),
+        condition: isSaved)
+      return .saved
+    } catch is PollTimeoutError {
+      return .appliedNotSaved
+    }
+  }
+
+  /// The HID layer reads the saved value to decide whether Tab goes to the hardware keyboard, so a key sent
+  /// straight after `set` would otherwise miss Full Keyboard Access. A change the guest read back has taken
+  /// effect, so a file that is still behind at the bound is reported in the log, not as a failure.
+  private func awaitSavedFullKeyboardAccess(_ enabled: Bool) async throws {
+    let dataDirectory = simulator.dataDirectory
+    let persistence = try await Self.awaitSavedFullKeyboardAccess(timeout: Self.fullKeyboardAccessSaveTimeout) {
+      SimulatorFullKeyboardAccessPreference.isEnabled(dataDirectory: dataDirectory) == enabled
+    }
+    guard persistence == .appliedNotSaved else {
+      return
+    }
+    simulator.logger.error().log(
+      "Warning: Full Keyboard Access is \(enabled ? "on" : "off") in the simulator, but its preferences file has not "
+        + "caught up after \(Int(Self.fullKeyboardAccessSaveTimeout)) s; until it does, Tab keeps its previous routing")
   }
 
   private func currentIncreaseContrastEnabled() throws -> Bool {

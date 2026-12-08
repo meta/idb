@@ -1195,6 +1195,7 @@ final class AccessibilityRuntimeTests: XCTestCase {
       "reduce-transparency": NSNumber(value: FBAXDeviceSetting.reduceTransparency.rawValue),
       "button-shapes": NSNumber(value: FBAXDeviceSetting.buttonShapes.rawValue),
       "voiceover": NSNumber(value: FBAXDeviceSetting.voiceOver.rawValue),
+      "full-keyboard-access": NSNumber(value: FBAXDeviceSetting.fullKeyboardAccess.rawValue),
     ]
     for (name, setting) in settings {
       runtime.deviceSettings[setting] = NSNumber(value: true)

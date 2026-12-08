@@ -186,6 +186,7 @@ enum AccessibilityDeviceSetting: String {
   case buttonShapes = "button-shapes"
   case voiceOver = "voiceover"
   case increaseContrast = "increase-contrast"
+  case fullKeyboardAccess = "full-keyboard-access"
 
   var runtimeValue: FBAXDeviceSetting {
     switch self {
@@ -194,6 +195,7 @@ enum AccessibilityDeviceSetting: String {
     case .buttonShapes: return .buttonShapes
     case .voiceOver: return .voiceOver
     case .increaseContrast: return .increaseContrast
+    case .fullKeyboardAccess: return .fullKeyboardAccess
     }
   }
 }

@@ -18,6 +18,7 @@ public enum SimulatorSetting: Equatable {
   case reduceTransparency(Bool)
   case buttonShapes(Bool)
   case voiceOver(Bool)
+  case fullKeyboardAccess(Bool)
   case autoFillPasswords(Bool)
   case appearance(SimulatorAppearance)
   case contentSize(SimulatorContentSizeCategory)
@@ -40,6 +41,7 @@ enum SimulatorSettingKey: String, CaseIterable {
   case reduceTransparency = "reduce-transparency"
   case buttonShapes = "button-shapes"
   case voiceOver = "voiceover"
+  case fullKeyboardAccess = "full-keyboard-access"
   case autoFillPasswords = "autofill-passwords"
   case appearance
   case contentSize = "content-size"
@@ -49,7 +51,7 @@ enum SimulatorSettingKey: String, CaseIterable {
 extension SimulatorSettingKey {
   var accessibilityBridgeName: String? {
     switch self {
-    case .reduceMotion, .reduceTransparency, .buttonShapes, .voiceOver:
+    case .reduceMotion, .reduceTransparency, .buttonShapes, .voiceOver, .fullKeyboardAccess:
       return rawValue
     case .hardwareKeyboard, .slowAnimations, .increaseContrast, .autoFillPasswords, .appearance, .contentSize,
       .locale:
@@ -71,7 +73,7 @@ extension SimulatorSettingKey {
     case .locale:
       return (domain: nil, key: "AppleLocale")
     case .hardwareKeyboard, .slowAnimations, .increaseContrast, .reduceMotion, .reduceTransparency,
-      .buttonShapes, .voiceOver, .appearance, .contentSize:
+      .buttonShapes, .voiceOver, .fullKeyboardAccess, .appearance, .contentSize:
       return nil
     }
   }
@@ -123,6 +125,8 @@ extension SimulatorSettingResolution {
       self = .setting(.buttonShapes(try SimulatorSettingResolution.parseEnabled(name: name, value: value)))
     case .voiceOver:
       self = .setting(.voiceOver(try SimulatorSettingResolution.parseEnabled(name: name, value: value)))
+    case .fullKeyboardAccess:
+      self = .setting(.fullKeyboardAccess(try SimulatorSettingResolution.parseEnabled(name: name, value: value)))
     case .autoFillPasswords:
       self = .setting(.autoFillPasswords(try SimulatorSettingResolution.parseEnabled(name: name, value: value)))
     case .appearance:

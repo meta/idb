@@ -34,6 +34,8 @@ struct SimulatorSettingTests {
     #expect(try SimulatorSettingResolution(name: "reduce-transparency", value: "enable", type: nil, domain: nil) == .setting(.reduceTransparency(true)))
     #expect(try SimulatorSettingResolution(name: "button-shapes", value: "disable", type: nil, domain: nil) == .setting(.buttonShapes(false)))
     #expect(try SimulatorSettingResolution(name: "voiceover", value: "disable", type: nil, domain: nil) == .setting(.voiceOver(false)))
+    #expect(try SimulatorSettingResolution(name: "full-keyboard-access", value: "enable", type: nil, domain: nil) == .setting(.fullKeyboardAccess(true)))
+    #expect(try SimulatorSettingResolution(name: "full-keyboard-access", value: "disable", type: nil, domain: nil) == .setting(.fullKeyboardAccess(false)))
   }
 
   @Test
@@ -117,6 +119,8 @@ struct SimulatorSettingTests {
     #expect(SimulatorSettingKey.reduceTransparency.accessibilityBridgeName == "reduce-transparency")
     #expect(SimulatorSettingKey.buttonShapes.accessibilityBridgeName == "button-shapes")
     #expect(SimulatorSettingKey.voiceOver.accessibilityBridgeName == "voiceover")
+    #expect(SimulatorSettingKey.fullKeyboardAccess.accessibilityBridgeName == "full-keyboard-access")
+    #expect(SimulatorSettingKey.fullKeyboardAccess.preferenceBacking == nil)
     #expect(SimulatorSettingKey.increaseContrast.accessibilityBridgeName == nil)
   }
 

@@ -313,8 +313,8 @@ final class SimulatorHardwareKeyboard: Sendable {
 }
 
 /// The guest's Full Keyboard Access preference, as its accessibility preferences record it.
-enum SimulatorFullKeyboardAccessPreference {
-  static func isEnabled(dataDirectory: String?) -> Bool {
+package enum SimulatorFullKeyboardAccessPreference {
+  package static func isEnabled(dataDirectory: String?) -> Bool {
     guard let dataDirectory else { return false }
     let url = URL(fileURLWithPath: dataDirectory).appendingPathComponent("Library/Preferences/com.apple.Accessibility.plist")
     return NSDictionary(contentsOf: url)?["FullKeyboardAccessEnabled"] as? Bool ?? false

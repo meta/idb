@@ -685,6 +685,8 @@ typedef struct {
   // getter or setter is absent rather than breaking unrelated accessibility reads.
   FBAXAccessibilitySettingGetFn voiceOverEnabled;
   FBAXAccessibilitySettingSetFn voiceOverSetEnabled;
+  FBAXAccessibilitySettingGetFn fullKeyboardAccessEnabled;
+  FBAXAccessibilitySettingSetFn fullKeyboardAccessSetEnabled;
   // Turns application accessibility back on after turning an assistive technology off cleared it. Optional:
   // without it the setting is written and nothing is restored.
   FBAXAccessibilitySettingSetFn applicationAccessibilitySetEnabled;
@@ -970,6 +972,11 @@ BOOL FBAXSetAssistiveTechnologyKeepingApplicationAccessibility(void (*write)(boo
 static FBAXProcessPresence FBAXVoiceOverPresence(void)
 {
   return FBAXSimulatorProcessPresence("vot");
+}
+
+static FBAXProcessPresence FBAXFullKeyboardAccessPresence(void)
+{
+  return FBAXSimulatorProcessPresence("FullKeyboardAccess");
 }
 
 #pragma mark - Quiescence
@@ -1378,6 +1385,8 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
   _functions.automationEnabled = dlsym(RTLD_DEFAULT, "_AXSAutomationEnabled");
   _functions.voiceOverEnabled = dlsym(RTLD_DEFAULT, "_AXSVoiceOverTouchEnabled");
   _functions.voiceOverSetEnabled = dlsym(RTLD_DEFAULT, "_AXSVoiceOverTouchSetEnabled");
+  _functions.fullKeyboardAccessEnabled = dlsym(RTLD_DEFAULT, "_AXSFullKeyboardAccessEnabled");
+  _functions.fullKeyboardAccessSetEnabled = dlsym(RTLD_DEFAULT, "_AXSFullKeyboardAccessSetEnabled");
   _functions.applicationAccessibilitySetEnabled = dlsym(RTLD_DEFAULT, "_AXSApplicationAccessibilitySetEnabled");
   // Optional for the same reason, and checked where the single-fetch read uses them.
   _functions.valueGetType = dlsym(RTLD_DEFAULT, "AXValueGetType");
@@ -1518,6 +1527,7 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
       case FBAXDeviceSettingButtonShapes: symbolName = FBAXButtonShapesChangedSymbol; break;
       case FBAXDeviceSettingIncreaseContrast: symbolName = FBAXIncreaseContrastChangedSymbol; break;
       case FBAXDeviceSettingVoiceOver:
+      case FBAXDeviceSettingFullKeyboardAccess:
       default:
         return [FBAXDeviceSettingMonitorOutcome unavailable:@"This device setting has no observation binding"];
     }
@@ -1573,6 +1583,11 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
           return [FBAXDeviceSettingOutcome unavailable:@"VoiceOver is unavailable on this runtime"];
         }
         return [FBAXDeviceSettingOutcome resolved:_functions.voiceOverEnabled()];
+      case FBAXDeviceSettingFullKeyboardAccess:
+        if (!_functions.fullKeyboardAccessEnabled) {
+          return [FBAXDeviceSettingOutcome unavailable:@"Full Keyboard Access is unavailable on this runtime"];
+        }
+        return [FBAXDeviceSettingOutcome resolved:_functions.fullKeyboardAccessEnabled()];
       default:
         return [FBAXDeviceSettingOutcome unavailable:@"Unknown device setting"];
     }
@@ -1631,6 +1646,28 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
                   failed:@"VoiceOver was turned off, but application accessibility, which it cleared, could not be turned back on"];
         }
         break;
+      case FBAXDeviceSettingFullKeyboardAccess:
+        if (!_functions.fullKeyboardAccessEnabled || !_functions.fullKeyboardAccessSetEnabled) {
+          return [FBAXDeviceSettingOutcome unavailable:@"Full Keyboard Access is unavailable on this runtime"];
+        }
+        if (!FBAXSetAssistiveTechnologyKeepingApplicationAccessibility(
+          _functions.fullKeyboardAccessSetEnabled,
+          enabled,
+          (FBAXAssistiveTechnologyFunctions) {
+            .technologyEnabled = _functions.fullKeyboardAccessEnabled,
+            .technologyPresence = FBAXFullKeyboardAccessPresence,
+            .storedApplicationAccessibilityEnabled = FBAXStoredApplicationAccessibilityEnabled,
+            .setApplicationAccessibilityEnabled = _functions.applicationAccessibilitySetEnabled,
+          },
+          FBAXApplicationAccessibilityDefaultWatch
+            )) {
+          return [FBAXDeviceSettingOutcome failed:@"Full Keyboard Access was turned off, but application accessibility, "
+                  @"which it cleared, could not be turned back on"];
+        }
+        // The stored value, read after a synchronize, rather than the cached getter: it is what the host waits
+        // for in the preferences file. The synchronize does not make the preferences daemon write that file any
+        // sooner; it writes it on its own schedule.
+        return [FBAXDeviceSettingOutcome resolved:FBAXStoredAccessibilityPreference(@"FullKeyboardAccessEnabled")];
       case FBAXDeviceSettingIncreaseContrast:
       default:
         return [FBAXDeviceSettingOutcome unavailable:@"Unknown device setting"];
