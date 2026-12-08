@@ -17,13 +17,12 @@ permissions:
 
 # The macOS jobs run on two Xcodes: the oldest idb builds with (26), on the `macos-26` runners, and
 # the newest (27), on the `xcode-27` runners. A job of the Xcode 27 lane shares its steps with its
-# Xcode 26 job through a YAML anchor, and sets IDB_ARTIFACT_SUFFIX, which every artifact and cache
-# name it writes ends in, so the lanes' artifacts stay apart. The Xcode 26 jobs' names are the empty
-# suffix's, which later jobs and the Release workflow download by. The Xcode 27 jobs report their
-# result without failing the run (`continue-on-error`): the Release workflow reuses only a
-# successful run's artifacts, and those come from the Xcode 26 jobs.
-env:
-  IDB_ARTIFACT_SUFFIX: ''
+# Xcode 26 job through a YAML anchor, and sets CI_ARTIFACT_SUFFIX, which every artifact and cache
+# name it writes ends in, so the lanes' artifacts stay apart. The Xcode 26 jobs leave it unset, so
+# their names, which later jobs and the Release workflow download by, have no suffix. It does not
+# start with IDB_: `idb launch` passes every IDB_ variable on to the app it launches. The Xcode 27
+# jobs report their result without failing the run (`continue-on-error`): the Release workflow
+# reuses only a successful run's artifacts, and those come from the Xcode 26 jobs.
 
 jobs:
   python-client:
@@ -130,7 +129,7 @@ jobs:
       - name: Upload the libraries
         uses: actions/upload-artifact@v5
         with:
-          name: idb-libraries${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: idb-libraries${{ env.CI_ARTIFACT_SUFFIX }}
           path: |
             idb-libraries.macos-arm64.tar.gz*
             xcframeworks/
@@ -140,7 +139,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: libraries-xcodebuild-logs${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: libraries-xcodebuild-logs${{ env.CI_ARTIFACT_SUFFIX }}
           path: Build/Logs/xcodebuild/*.log
           if-no-files-found: ignore
           retention-days: 14
@@ -151,7 +150,7 @@ jobs:
     timeout-minutes: 45
     continue-on-error: true
     env:
-      IDB_ARTIFACT_SUFFIX: -xcode-27
+      CI_ARTIFACT_SUFFIX: -xcode-27
     steps: *mac-libraries-steps
 
   # One job per test target, each a signal of its own, so a Unit regression,
@@ -206,7 +205,7 @@ jobs:
         with:
           path: |
             Build/Codegen
-          key: protoc-plugins-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ runner.os }}${{ env.IDB_ARTIFACT_SUFFIX }}
+          key: protoc-plugins-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ runner.os }}${{ env.CI_ARTIFACT_SUFFIX }}
       # A suite that takes a booted simulator from its environment does not
       # boot one itself, so this job is the harness that supplies it, named by
       # DEVICE_UDID (forwarded through xcodebuild's TEST_RUNNER_ prefix).
@@ -222,7 +221,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: ${{ matrix.target }}-xcresult${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: ${{ matrix.target }}-xcresult${{ env.CI_ARTIFACT_SUFFIX }}
           path: Build/Logs/Test/*.xcresult
           if-no-files-found: ignore
           retention-days: 14
@@ -232,7 +231,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: ${{ matrix.target }}-xcodebuild-logs${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: ${{ matrix.target }}-xcodebuild-logs${{ env.CI_ARTIFACT_SUFFIX }}
           path: Build/Logs/xcodebuild/*.log
           if-no-files-found: ignore
           retention-days: 14
@@ -245,7 +244,7 @@ jobs:
     continue-on-error: true
     env:
       TEST_RUNNER_GITHUB_ACTIONS: 'true'
-      IDB_ARTIFACT_SUFFIX: -xcode-27
+      CI_ARTIFACT_SUFFIX: -xcode-27
     strategy:
       fail-fast: false
       matrix:
@@ -329,7 +328,7 @@ jobs:
         with:
           path: |
             Build/Codegen
-          key: protoc-plugins-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ runner.os }}${{ env.IDB_ARTIFACT_SUFFIX }}
+          key: protoc-plugins-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ runner.os }}${{ env.CI_ARTIFACT_SUFFIX }}
       - name: Build everything and assemble the distribution
         run: ./build.sh build all
       - name: Report binary sizes
@@ -342,7 +341,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: companion-xcodebuild-logs${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: companion-xcodebuild-logs${{ env.CI_ARTIFACT_SUFFIX }}
           path: Build/Logs/xcodebuild/*.log
           if-no-files-found: ignore
           retention-days: 14
@@ -353,7 +352,7 @@ jobs:
       - name: Upload distribution
         uses: actions/upload-artifact@v5
         with:
-          name: idb-companion-distribution${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: idb-companion-distribution${{ env.CI_ARTIFACT_SUFFIX }}
           path: idb-companion-distribution.tgz
       # The same tree packaged exactly as the Release workflow's companion
       # asset (flat, archive root = Distribution/), so the formulae job below
@@ -366,7 +365,7 @@ jobs:
       - name: Upload the companion asset
         uses: actions/upload-artifact@v5
         with:
-          name: idb-companion${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: idb-companion${{ env.CI_ARTIFACT_SUFFIX }}
           path: idb-companion.macos-arm64.tar.gz*
 
   mac-companion-xcode-27:
@@ -375,7 +374,7 @@ jobs:
     timeout-minutes: 90
     continue-on-error: true
     env:
-      IDB_ARTIFACT_SUFFIX: -xcode-27
+      CI_ARTIFACT_SUFFIX: -xcode-27
     steps: *mac-companion-steps
 
   # The formulae, rendered from .github/formulae/ against this commit's own
@@ -474,7 +473,7 @@ jobs:
       - name: Download the distribution
         uses: actions/download-artifact@v5
         with:
-          name: idb-companion-distribution${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: idb-companion-distribution${{ env.CI_ARTIFACT_SUFFIX }}
       # Unpacked outside the checkout. `pip install .` above leaves setuptools'
       # lowercase `build/` in it, and on the runner's case-insensitive
       # filesystem a `Build` beside it is that same directory -- so the
@@ -520,7 +519,7 @@ jobs:
         if: matrix.shard == 'demos'
         uses: actions/upload-artifact@v5
         with:
-          name: documentation${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: documentation${{ env.CI_ARTIFACT_SUFFIX }}
           path: ${{ runner.temp }}/documentation
       - name: Collect diagnostics
         if: always()
@@ -529,7 +528,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: end-to-end-diagnostics-${{ matrix.shard }}${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: end-to-end-diagnostics-${{ matrix.shard }}${{ env.CI_ARTIFACT_SUFFIX }}
           path: |
             ${{ runner.temp }}/end-to-end-diagnostics
             !${{ runner.temp }}/end-to-end-diagnostics/*-idb-output.log
@@ -541,7 +540,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: idb-output-${{ matrix.shard }}${{ env.IDB_ARTIFACT_SUFFIX }}
+          name: idb-output-${{ matrix.shard }}${{ env.CI_ARTIFACT_SUFFIX }}
           path: ${{ runner.temp }}/end-to-end-diagnostics/*-idb-output.log
           if-no-files-found: ignore
           retention-days: 14
@@ -553,7 +552,7 @@ jobs:
     timeout-minutes: 45
     continue-on-error: true
     env:
-      IDB_ARTIFACT_SUFFIX: -xcode-27
+      CI_ARTIFACT_SUFFIX: -xcode-27
     strategy: *mac-end-to-end-strategy
     steps: *mac-end-to-end-steps
 
