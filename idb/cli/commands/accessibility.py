@@ -413,6 +413,56 @@ class AccessibilityInfoAtPointCommand(ClientCommand):
         print(info.json)
 
 
+class AccessibilityVoiceOverFocusCommand(ClientCommand):
+    @property
+    def description(self) -> str:
+        return (
+            "Describes the element VoiceOver's cursor is on, in whichever app or "
+            "system process owns it, with the fields describe-point reports. "
+            "VoiceOver itself names the element, so nothing is injected into "
+            "the app. Prints null when VoiceOver's cursor is on nothing, and "
+            "fails when VoiceOver is off (turn it on with `idb set voiceover "
+            "enable`). Needs a companion that has the "
+            "accessibility_voiceover_focus RPC."
+        )
+
+    @property
+    def name(self) -> str:
+        return "voiceover-focus"
+
+    def add_parser_arguments(self, parser: ArgumentParser) -> None:
+        super().add_parser_arguments(parser)
+        parser.add_argument(
+            "--key",
+            action="append",
+            dest="keys",
+            default=None,
+            help="Accessibility key to include (repeatable); all keys if omitted",
+        )
+        parser.add_argument(
+            "--format",
+            dest="format",
+            choices=list(ACCESSIBILITY_FORMAT_BY_NAME),
+            default=None,
+            help=(
+                "Output format: default (the element object describe-point "
+                "prints), nested, or complete (a document that also reports "
+                "the backend and a target of kind voiceover_focus)."
+            ),
+        )
+
+    async def run_with_client(self, args: Namespace, client: Client) -> None:
+        info = await client.accessibility_voiceover_focus(
+            keys=args.keys,
+            format=(
+                ACCESSIBILITY_FORMAT_BY_NAME[args.format]
+                if args.format is not None
+                else None
+            ),
+        )
+        print(info.json)
+
+
 class AccessibilityDescribeMarkerCommand(ClientCommand):
     @property
     def description(self) -> str:

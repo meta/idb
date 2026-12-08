@@ -1505,6 +1505,14 @@ class Client(ABC):
     ) -> AccessibilityInfo:
         pass
 
+    async def accessibility_voiceover_focus(
+        self,
+        keys: list[str] | None = None,
+        format: AccessibilityOutputFormat | None = None,
+    ) -> AccessibilityInfo:
+        """The element VoiceOver's cursor is on; its JSON is null when there is none."""
+        raise NotImplementedError("Reading the VoiceOver cursor is not implemented")
+
     @abstractmethod
     async def accessibility_wait(
         self,

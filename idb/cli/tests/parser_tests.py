@@ -3069,6 +3069,35 @@ class TestParser(TestCase):
             options=AccessibilityInfoOptions(nested=False),
         )
 
+    async def test_accessibility_voiceover_focus(self) -> None:
+        self.client_mock.accessibility_voiceover_focus = AsyncMock(
+            return_value=AccessibilityInfo(json="null")
+        )
+        await cli_main(cmd_input=["ui", "voiceover-focus"])
+        self.client_mock.accessibility_voiceover_focus.assert_called_once_with(
+            keys=None, format=None
+        )
+
+    async def test_accessibility_voiceover_focus_keys_and_format(self) -> None:
+        self.client_mock.accessibility_voiceover_focus = AsyncMock(
+            return_value=AccessibilityInfo(json="{}")
+        )
+        await cli_main(
+            cmd_input=[
+                "ui",
+                "voiceover-focus",
+                "--key",
+                "AXLabel",
+                "--key",
+                "AXFrame",
+                "--format",
+                "complete",
+            ]
+        )
+        self.client_mock.accessibility_voiceover_focus.assert_called_once_with(
+            keys=["AXLabel", "AXFrame"], format=AccessibilityOutputFormat.COMPLETE
+        )
+
     async def test_accessibility_info_at_point_nested(self) -> None:
         self.client_mock.accessibility_info = AsyncMock()
         await cli_main(cmd_input=["ui", "describe-point", "--nested", "10", "20"])

@@ -57,6 +57,7 @@ from idb.common.types import (
     AccessibilityInfo,
     AccessibilityInfoOptions,
     AccessibilityMarker,
+    AccessibilityOutputFormat,
     AccessibilityPoint,
     AccessibilityScrollDirection,
     AccessibilitySearchableKey,
@@ -130,6 +131,7 @@ from idb.grpc.idb_pb2 import (
     AccessibilityActionResponse,
     AccessibilityQuiescenceRequest,
     AccessibilityQuiescenceResponse,
+    AccessibilityVoiceOverFocusRequest,
     AddMediaRequest,
     ANY as AnySetting,
     ApproveRequest,
@@ -732,6 +734,27 @@ class Client(ClientBase):
         response = await self.stub.accessibility_info(
             accessibility_info_to_grpc(target, options)
         )
+        return AccessibilityInfo(json=response.json)
+
+    @log_and_handle_exceptions("accessibility_voiceover_focus")
+    async def accessibility_voiceover_focus(
+        self,
+        keys: list[str] | None = None,
+        format: AccessibilityOutputFormat | None = None,
+    ) -> AccessibilityInfo:
+        try:
+            response = await self.stub.accessibility_voiceover_focus(
+                AccessibilityVoiceOverFocusRequest(
+                    format=(format or AccessibilityOutputFormat.LEGACY).value,
+                    keys=keys or [],
+                )
+            )
+        except GRPCError as e:
+            if e.status != Status.UNIMPLEMENTED:
+                raise
+            raise IdbException(
+                "this idb_companion cannot read the VoiceOver cursor; update idb_companion"
+            ) from e
         return AccessibilityInfo(json=response.json)
 
     @log_and_handle_exceptions("accessibility_wait")

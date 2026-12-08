@@ -41,6 +41,7 @@ from idb.cli.commands.accessibility import (
     AccessibilityQuietCommand,
     AccessibilityScrollCommand,
     AccessibilitySetValueCommand,
+    AccessibilityVoiceOverFocusCommand,
     AccessibilityWaitCommand,
 )
 from idb.cli.commands.app import (
@@ -355,6 +356,7 @@ def build_builtin_commands(shell_command: ShellCommand) -> list[Command]:
             commands=[
                 AccessibilityInfoAllCommand(),
                 AccessibilityInfoAtPointCommand(),
+                AccessibilityVoiceOverFocusCommand(),
                 AccessibilityDescribeMarkerCommand(),
                 AccessibilityWaitCommand(),
                 AccessibilityQuietCommand(),
