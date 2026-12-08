@@ -187,6 +187,37 @@ class TestPlanTest(unittest.TestCase):
             ],
         )
 
+    def test_an_xcode_27_matrix_runs_the_same_jobs_on_xcode_27_runners(self) -> None:
+        status, output = self._run("matrix", "--xcode", "27")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            [
+                (job["target"], job["runsOn"])
+                for job in json.loads(output.removeprefix("targets="))
+            ],
+            [
+                ("FBControlCoreTests", "xcode-27"),
+                ("FBSimulatorControlSmokeTests", "xcode-27-xlarge"),
+                ("FBSimulatorControlUnitTests", "xcode-27"),
+            ],
+        )
+
+    def test_a_matrix_can_hold_only_the_named_test_targets(self) -> None:
+        status, output = self._run(
+            "matrix",
+            "--only",
+            "FBSimulatorControlUnitTests",
+            "--only",
+            "FBControlCoreTests",
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            [job["target"] for job in json.loads(output.removeprefix("targets="))],
+            ["FBControlCoreTests", "FBSimulatorControlUnitTests"],
+        )
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self._run("matrix", "--only", "FBControlCore")
+
     def test_a_test_target_no_framework_prefixes_is_named_for_itself(self) -> None:
         plan = TestPlan(
             schemes={"SimulatorIPCTests": ("SimulatorIPCTests",)},

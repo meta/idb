@@ -24,8 +24,13 @@ DEFAULT_PROJECT = "FBSimulatorControl.xcodeproj"
 # Where every test target runs unless the plan names another platform.
 DEFAULT_PLATFORM = "macOS"
 
-# The GitHub-hosted runner each runner class in the plan runs on.
-RUNNER_LABELS: Mapping[str, str] = {"standard": "macos-26", "large": "macos-26-xlarge"}
+# The GitHub-hosted runner each runner class in the plan runs on, for each Xcode the CI builds with.
+# Xcode 26, the oldest Xcode idb builds with, is the default.
+RUNNER_LABELS: Mapping[str, Mapping[str, str]] = {
+    "26": {"standard": "macos-26", "large": "macos-26-xlarge"},
+    "27": {"standard": "xcode-27", "large": "xcode-27-xlarge"},
+}
+DEFAULT_XCODE = "26"
 # The build.sh steps that generate the gRPC sources, so a job that runs one needs
 # protoc and the codegen plugins the companion build uses.
 CODEGEN_PREREQUISITES: frozenset[str] = frozenset({"companion_tests"})
@@ -114,8 +119,22 @@ class TestPlan:
         suite = base[len(framework) :]
         return f"{framework} {suite}" if suite else framework
 
-    def matrix(self) -> list[dict[str, object]]:
-        """One CI job per test target, each run through its own scheme."""
+    def matrix(
+        self, xcode: str = DEFAULT_XCODE, only: Sequence[str] = ()
+    ) -> list[dict[str, object]]:
+        """One CI job per test target, each run through its own scheme, on runners with `xcode`.
+
+        With `only`, the matrix holds just those test targets.
+        """
+        unknown = sorted(set(only) - set(self.test_targets))
+        if unknown:
+            raise ValueError(f"not test targets in the plan: {unknown}")
+        targets = [
+            target
+            for target in sorted(self.test_targets.values(), key=lambda t: t.name)
+            if not only or target.name in only
+        ]
+        labels = RUNNER_LABELS[xcode]
         return [
             {
                 "name": self.display_name(target.name),
@@ -124,9 +143,9 @@ class TestPlan:
                 "codegen": bool(
                     CODEGEN_PREREQUISITES.intersection(target.prerequisites)
                 ),
-                "runsOn": RUNNER_LABELS[target.runner],
+                "runsOn": labels[target.runner],
             }
-            for target in sorted(self.test_targets.values(), key=lambda t: t.name)
+            for target in targets
         ]
 
 
@@ -136,7 +155,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("schemes", help="every scheme build.sh test accepts")
     commands.add_parser("test-targets", help="every test target, as test_all runs them")
-    commands.add_parser("matrix", help="the CI job matrix, as GitHub Actions output")
+    matrix = commands.add_parser(
+        "matrix", help="the CI job matrix, as GitHub Actions output"
+    )
+    matrix.add_argument(
+        "--xcode",
+        choices=sorted(RUNNER_LABELS),
+        default=DEFAULT_XCODE,
+        help="the major version of Xcode the jobs build with",
+    )
+    matrix.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="TEST_TARGET",
+        help="include only this test target; may be repeated",
+    )
     prerequisites = commands.add_parser(
         "prerequisites",
         help="the build.sh steps that build what the scheme's bundles copy",
@@ -157,7 +191,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif arguments.command == "test-targets":
         print("\n".join(sorted(plan.test_targets)))
     elif arguments.command == "matrix":
-        print(f"targets={json.dumps(plan.matrix())}")
+        try:
+            targets = plan.matrix(arguments.xcode, arguments.only)
+        except ValueError as error:
+            parser.error(str(error))
+        print(f"targets={json.dumps(targets)}")
     elif arguments.scheme not in plan.schemes:
         parser.error(f"unknown scheme: {arguments.scheme}")
     elif arguments.command == "project":
