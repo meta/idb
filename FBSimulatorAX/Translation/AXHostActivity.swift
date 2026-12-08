@@ -333,21 +333,25 @@ struct AXHostActivity {
     let window = after.uptimeNanoseconds >= before.uptimeNanoseconds ? after.uptimeNanoseconds - before.uptimeNanoseconds : 0
     let busyShare = after.ticks.flatMap { later in before.ticks.flatMap { later.busyShare(since: $0) } }
     let start = Int64(bitPattern: before.uptimeNanoseconds &- requestStart) / 1_000_000
+    // Each part is typed on its own: as one expression, Swift 6.3 takes seconds to type-check it.
+    let busyMilliseconds: Int? =
+      cpuCount > 0 ? busyShare.map { (share: Double) -> Int in Int((share * Double(cpuCount) * Double(window) / 1_000_000).rounded()) } : nil
+    let busyPercent: Int? = busyShare.map { (share: Double) -> Int in Int((share * 100).rounded()) }
+    let nameUses: [NameUse] = names.map { NameUse(name: $0.key, processes: $0.value.processes, cpuMilliseconds: Int(clamping: $0.value.cpuNanoseconds / 1_000_000)) }
+      .filter { $0.cpuMilliseconds > 0 }
+      .sorted { $0.cpuMilliseconds != $1.cpuMilliseconds ? $0.cpuMilliseconds > $1.cpuMilliseconds : $0.name < $1.name }
+    let simulators: [Group] = groups.map { makeGroup($0.value, launchdPID: $0.key) }
+      .sorted { $0.cpuMilliseconds != $1.cpuMilliseconds ? $0.cpuMilliseconds > $1.cpuMilliseconds : ($0.launchdPID ?? 0) < ($1.launchdPID ?? 0) }
     return AXHostActivity(
       startMilliseconds: Int(start),
       windowMilliseconds: Int(clamping: window / 1_000_000),
       userCPUMilliseconds: Int(clamping: total / 1_000_000),
-      busyMilliseconds: cpuCount > 0
-        ? busyShare.map { Int(($0 * Double(cpuCount) * Double(window) / 1_000_000).rounded()) } : nil,
-      busyPercent: busyShare.map { Int(($0 * 100).rounded()) },
+      busyMilliseconds: busyMilliseconds,
+      busyPercent: busyPercent,
       processes: after.processes.count,
       busiest: Array(busiestFirst(uses).prefix(busiestCount).filter { $0.cpuMilliseconds > 0 }),
-      names: names.map { NameUse(name: $0.key, processes: $0.value.processes, cpuMilliseconds: Int(clamping: $0.value.cpuNanoseconds / 1_000_000)) }
-        .filter { $0.cpuMilliseconds > 0 }
-        .sorted { $0.cpuMilliseconds != $1.cpuMilliseconds ? $0.cpuMilliseconds > $1.cpuMilliseconds : $0.name < $1.name }
-        .prefix(nameCount).map { $0 },
-      simulators: groups.map { makeGroup($0.value, launchdPID: $0.key) }
-        .sorted { $0.cpuMilliseconds != $1.cpuMilliseconds ? $0.cpuMilliseconds > $1.cpuMilliseconds : ($0.launchdPID ?? 0) < ($1.launchdPID ?? 0) },
+      names: Array(nameUses.prefix(nameCount)),
+      simulators: simulators,
       outside: makeGroup(outside, launchdPID: nil))
   }
 

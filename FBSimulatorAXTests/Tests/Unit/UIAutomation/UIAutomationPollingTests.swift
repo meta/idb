@@ -81,7 +81,8 @@ struct UIAutomationPollingTests {
   @Test
   func diagnosticSampleBoundsValuesAndText() {
     let values = AccessibilitySearchDiagnostics(unmatchedValues: (0..<51).map(String.init))
-    #expect(values.unmatchedValues == (0..<50).map(String.init))
+    let firstFifty: [String] = (0..<50).map { String($0) }
+    #expect(values.unmatchedValues == firstFifty)
     #expect(values.truncated)
     let text = AccessibilitySearchDiagnostics(unmatchedValues: [String(repeating: "x", count: 201)])
     #expect(text.unmatchedValues == [String(repeating: "x", count: 200)])
