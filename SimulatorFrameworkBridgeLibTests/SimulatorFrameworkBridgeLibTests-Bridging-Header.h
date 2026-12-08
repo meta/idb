@@ -7,6 +7,7 @@
 
 #import "../SimulatorFrameworkBridge/Runtime/Private/AXPAttributes.h"
 #import "../SimulatorFrameworkBridge/Runtime/Private/AXRuntimePrivate.h"
+#import "../SimulatorFrameworkBridge/Runtime/Private/AccessibilityRuntime_Private.h"
 #import "../SimulatorFrameworkBridge/Runtime/Private/XCTAutomationSupportPrivate.h"
 #import "ContactsTestRuntime.h"
 #import "DynamicStoreTestRuntime.h"

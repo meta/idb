@@ -8,7 +8,9 @@
 #import "AccessibilityRuntime.h"
 
 #import <dlfcn.h>
+#import <errno.h>
 #import <objc/runtime.h>
+#import <sys/sysctl.h>
 
 #import "Private/AXPAttributes.h"
 #import "Private/AXPTranslationPrivate.h"
@@ -683,6 +685,9 @@ typedef struct {
   // getter or setter is absent rather than breaking unrelated accessibility reads.
   FBAXAccessibilitySettingGetFn voiceOverEnabled;
   FBAXAccessibilitySettingSetFn voiceOverSetEnabled;
+  // Turns application accessibility back on after turning an assistive technology off cleared it. Optional:
+  // without it the setting is written and nothing is restored.
+  FBAXAccessibilitySettingSetFn applicationAccessibilitySetEnabled;
   // The single-fetch read's entry points. Optional as a group, for the same reason the snapshot selector
   // is resolved lazily: a runtime without them loses that one path and keeps every other.
   FBAXValueGetTypeFn valueGetType;                                  // borrows
@@ -815,6 +820,156 @@ static FBAXElementRef *_Nullable FBAXReferenceForElement(id element)
     return nil;
   }
   return [FBAXElementRef retainingBorrowedElement:raw];
+}
+
+#pragma mark - Application accessibility
+
+const FBAXApplicationAccessibilityWatch FBAXApplicationAccessibilityDefaultWatch = {
+  .seconds = 6.0,
+  .stable = 0.5,
+  .interval = 0.05,
+};
+
+bool FBAXStoredAccessibilityPreference(NSString *key)
+{
+  CFStringRef domain = CFSTR("com.apple.Accessibility");
+  CFPreferencesAppSynchronize(domain);
+  CFPropertyListRef value = CFPreferencesCopyAppValue((__bridge CFStringRef)key, domain);
+  if (!value) {
+    return false;
+  }
+  bool enabled = false;
+  if (CFGetTypeID(value) == CFBooleanGetTypeID()) {
+    enabled = CFBooleanGetValue((CFBooleanRef)value);
+  } else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
+    int number = 0;
+    CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &number);
+    enabled = number != 0;
+  }
+  CFRelease(value);
+  return enabled;
+}
+
+static bool FBAXStoredApplicationAccessibilityEnabled(void)
+{
+  return FBAXStoredAccessibilityPreference(@"ApplicationAccessibilityEnabled");
+}
+
+FBAXProcessPresence FBAXSimulatorProcessPresence(const char *name)
+{
+  int request[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+  // The table can grow between the size probe and the read; a read that finds it grew is retried.
+  for (int attempt = 0; attempt < 3; attempt++) {
+    size_t size = 0;
+    // KERN_PROC is a struct MIB, and METASystemControl is not part of the exported idb tree.
+    // patternlint-disable-next-line prefer-metasystemcontrol
+    if (sysctl(request, 4, NULL, &size, NULL, 0) != 0 || size == 0) {
+      return FBAXProcessPresenceUnknown;
+    }
+    size += size / 4;
+    struct kinfo_proc *processes = malloc(size);
+    if (!processes) {
+      return FBAXProcessPresenceUnknown;
+    }
+    // patternlint-disable-next-line prefer-metasystemcontrol
+    if (sysctl(request, 4, processes, &size, NULL, 0) != 0) {
+      const int failure = errno;
+      free(processes);
+      if (failure == ENOMEM) {
+        continue;
+      }
+      return FBAXProcessPresenceUnknown;
+    }
+    // Other simulators run the same daemons; only this one's launchd's children count.
+    const pid_t launchd = getppid();
+    FBAXProcessPresence presence = FBAXProcessPresenceGone;
+    for (size_t index = 0; index < size / sizeof(struct kinfo_proc); index++) {
+      if (processes[index].kp_eproc.e_ppid == launchd && strncmp(processes[index].kp_proc.p_comm, name, MAXCOMLEN) == 0) {
+        presence = FBAXProcessPresenceRunning;
+        break;
+      }
+    }
+    free(processes);
+    return presence;
+  }
+  return FBAXProcessPresenceUnknown;
+}
+
+static double FBAXWatchNow(void)
+{
+  return CFAbsoluteTimeGetCurrent();
+}
+
+static void FBAXWatchSleep(double seconds)
+{
+  usleep((useconds_t)(seconds * USEC_PER_SEC));
+}
+
+static void FBAXTurnApplicationAccessibilityBackOn(FBAXAssistiveTechnologyFunctions functions)
+{
+  if (functions.storedApplicationAccessibilityEnabled()) {
+    return;
+  }
+  functions.setApplicationAccessibilityEnabled(true);
+  // The setter skips a write when this process's cached value already says on, which it still does when
+  // another process cleared the preference. Turning it off first makes the write happen.
+  if (!functions.storedApplicationAccessibilityEnabled()) {
+    functions.setApplicationAccessibilityEnabled(false);
+    functions.setApplicationAccessibilityEnabled(true);
+  }
+}
+
+BOOL FBAXSetAssistiveTechnologyKeepingApplicationAccessibility(void (*write)(bool enabled),
+                                                               bool enabled,
+                                                               FBAXAssistiveTechnologyFunctions functions,
+                                                               FBAXApplicationAccessibilityWatch watch)
+{
+  if (!enabled && functions.technologyEnabled && !functions.technologyEnabled()) {
+    // Writing it off again would still make libAccessibility recompute application accessibility.
+    return YES;
+  }
+  const bool watchable = !enabled && functions.storedApplicationAccessibilityEnabled
+  && functions.setApplicationAccessibilityEnabled && functions.storedApplicationAccessibilityEnabled();
+  write(enabled);
+  if (!watchable) {
+    return YES;
+  }
+  double (*now)(void) = watch.now ?: FBAXWatchNow;
+  void (*sleep)(double) = watch.sleep ?: FBAXWatchSleep;
+  const double deadline = now() + watch.seconds;
+  bool seenRunning = false;
+  int stableReads = 0;
+  double lastStableRead = 0;
+  while (true) {
+    FBAXTurnApplicationAccessibilityBackOn(functions);
+    const double current = now();
+    if (current >= deadline) {
+      break;
+    }
+    const FBAXProcessPresence presence =
+    functions.technologyPresence ? functions.technologyPresence() : FBAXProcessPresenceUnknown;
+    seenRunning = seenRunning || presence == FBAXProcessPresenceRunning;
+    // Only an exit that was seen happen ends the wait early: a process not yet started, or a table that could
+    // not be read, may still clear the preference later.
+    if (seenRunning && presence == FBAXProcessPresenceGone && functions.storedApplicationAccessibilityEnabled()) {
+      if (stableReads == 0 || current - lastStableRead >= watch.stable) {
+        stableReads++;
+        lastStableRead = current;
+      }
+      if (stableReads >= 2) {
+        break;
+      }
+    } else {
+      stableReads = 0;
+    }
+    sleep(watch.interval);
+  }
+  return functions.storedApplicationAccessibilityEnabled();
+}
+
+static FBAXProcessPresence FBAXVoiceOverPresence(void)
+{
+  return FBAXSimulatorProcessPresence("vot");
 }
 
 #pragma mark - Quiescence
@@ -1223,6 +1378,7 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
   _functions.automationEnabled = dlsym(RTLD_DEFAULT, "_AXSAutomationEnabled");
   _functions.voiceOverEnabled = dlsym(RTLD_DEFAULT, "_AXSVoiceOverTouchEnabled");
   _functions.voiceOverSetEnabled = dlsym(RTLD_DEFAULT, "_AXSVoiceOverTouchSetEnabled");
+  _functions.applicationAccessibilitySetEnabled = dlsym(RTLD_DEFAULT, "_AXSApplicationAccessibilitySetEnabled");
   // Optional for the same reason, and checked where the single-fetch read uses them.
   _functions.valueGetType = dlsym(RTLD_DEFAULT, "AXValueGetType");
   _functions.valueGetValue = dlsym(RTLD_DEFAULT, "AXValueGetValue");
@@ -1460,7 +1616,20 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
         if (!_functions.voiceOverEnabled || !_functions.voiceOverSetEnabled) {
           return [FBAXDeviceSettingOutcome unavailable:@"VoiceOver is unavailable on this runtime"];
         }
-        _functions.voiceOverSetEnabled(enabled);
+        if (!FBAXSetAssistiveTechnologyKeepingApplicationAccessibility(
+          _functions.voiceOverSetEnabled,
+          enabled,
+          (FBAXAssistiveTechnologyFunctions) {
+            .technologyEnabled = _functions.voiceOverEnabled,
+            .technologyPresence = FBAXVoiceOverPresence,
+            .storedApplicationAccessibilityEnabled = FBAXStoredApplicationAccessibilityEnabled,
+            .setApplicationAccessibilityEnabled = _functions.applicationAccessibilitySetEnabled,
+          },
+          FBAXApplicationAccessibilityDefaultWatch
+            )) {
+          return [FBAXDeviceSettingOutcome
+                  failed:@"VoiceOver was turned off, but application accessibility, which it cleared, could not be turned back on"];
+        }
         break;
       case FBAXDeviceSettingIncreaseContrast:
       default:

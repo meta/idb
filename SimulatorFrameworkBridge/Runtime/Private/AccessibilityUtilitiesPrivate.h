@@ -43,7 +43,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)unlockDevice;
 @end
 
-typedef BOOL (*FBAXAccessibilitySettingGetFn)(void);
-typedef void (*FBAXAccessibilitySettingSetFn)(BOOL enabled);
+// `bool` rather than `BOOL`: the same in the ABI on arm64, and imported into Swift as `Bool` on every
+// architecture.
+typedef bool (*FBAXAccessibilitySettingGetFn)(void);
+typedef void (*FBAXAccessibilitySettingSetFn)(bool enabled);
 
 NS_ASSUME_NONNULL_END

@@ -12,4 +12,78 @@ NS_ASSUME_NONNULL_BEGIN
 /** Runs synchronously off the main queue, rethrowing any exception on the calling thread. */
 void FBAXBridgeRunOffMainQueue(dispatch_block_t block);
 
+/** How application accessibility is watched after an assistive technology turns off. */
+typedef struct {
+  /** The most the write waits. */
+  double seconds;
+  /** Once the technology's processes are gone, how far apart the two reads that end the wait must be. */
+  double stable;
+  double interval;
+  /** The clock and the sleep the watch uses; `NULL` for the real ones. */
+  double(*_Nullable now)(void);
+  void(*_Nullable sleep)(double seconds);
+} FBAXApplicationAccessibilityWatch;
+
+/**
+ * Up to six seconds, ending half a second after the technology's processes have gone, at 50 ms. VoiceOver's
+ * have been seen to exit about 3 s after it is turned off, and about 4.5 s after when it is turned off while
+ * still starting; the preference is cleared again as they exit.
+ */
+extern const FBAXApplicationAccessibilityWatch FBAXApplicationAccessibilityDefaultWatch;
+
+/**
+ * A boolean `com.apple.Accessibility` preference as the preferences daemon stores it, which can differ from
+ * the value libAccessibility's `_AXS…Enabled` getters cached in a long-lived process. NO when unset or neither
+ * a boolean nor a number.
+ */
+bool FBAXStoredAccessibilityPreference(NSString *key);
+
+/** Whether a process is running, as far as the process table could be read. */
+typedef NS_ENUM(NSInteger, FBAXProcessPresence) {
+  /** The process table could not be read. */
+  FBAXProcessPresenceUnknown,
+  FBAXProcessPresenceRunning,
+  FBAXProcessPresenceGone,
+};
+
+/** Whether a process of this simulator, a child of this process's launchd, has the command name `name`. */
+FBAXProcessPresence FBAXSimulatorProcessPresence(const char *name);
+
+/** The entry points `FBAXSetAssistiveTechnologyKeepingApplicationAccessibility` uses; any may be `NULL`. */
+typedef struct {
+  /** The technology's own enabled state. */
+  bool(*_Nullable technologyEnabled)(void);
+  /** Whether the technology's process is running. */
+  FBAXProcessPresence(*_Nullable technologyPresence)(void);
+  bool(*_Nullable storedApplicationAccessibilityEnabled)(void);
+  void(*_Nullable setApplicationAccessibilityEnabled)(bool enabled);
+} FBAXAssistiveTechnologyFunctions;
+
+/**
+ * Turns an assistive technology on or off with `write`, leaving application accessibility as it was.
+ *
+ * Turning an assistive technology off makes libAccessibility recompute application accessibility
+ * (`ApplicationAccessibilityEnabled` and `AccessibilityEnabled`), and it turns it off when nothing it counts
+ * still needs it, even when a reader such as the host's accessibility translator turned it on. An
+ * application launched while it is off exposes an empty accessibility tree.
+ *
+ * The preference is cleared when the technology is written off and again when its processes exit, seconds
+ * later, and this process's cached value sees neither. So the stored value is read, and a setter that skips a
+ * write the cache says is already made is made to write by turning it off first. When application
+ * accessibility was on and the technology was on before an off write, the write waits, turning it back on
+ * whenever it reads off, until the technology's process has been seen running and then gone and two reads
+ * `watch.stable` apart find it on, or at most `watch.seconds`. A process never seen running, or a process table
+ * that cannot be read, keeps the wait going to the bound, as does a missing `technologyPresence`; this process
+ * may not outlive the call, so nothing is left to watch after it returns.
+ *
+ * Turning a technology off that `technologyEnabled` reports already off writes nothing, since the write alone
+ * makes libAccessibility recompute application accessibility. Returns NO when application accessibility was on
+ * and is off when the wait ends, YES otherwise. A write that turns a technology on is not watched. Without the
+ * stored read or the setter, only the write happens.
+ */
+BOOL FBAXSetAssistiveTechnologyKeepingApplicationAccessibility(void (*write)(bool enabled),
+                                                               bool enabled,
+                                                               FBAXAssistiveTechnologyFunctions functions,
+                                                               FBAXApplicationAccessibilityWatch watch);
+
 NS_ASSUME_NONNULL_END
