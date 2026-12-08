@@ -15,8 +15,8 @@ public enum ShimulatorIdleSync {
 
 /// How the process measures itself while this host is connected.
 public struct IdleSyncParameters: Codable, Equatable, Sendable {
-  /// Main-thread work shorter than this many milliseconds does not make the process busy; `nil` takes the
-  /// shim's own, 8 ms, which a timer or display link tick with nothing to show stays under.
+  /// Main-thread work shorter than this many milliseconds does not count as main-thread work; `nil` takes the
+  /// shim's own, 8 ms, which a timer with nothing to show stays under. Display link frames count however short.
   public let busyThresholdMs: UInt32?
 
   public init(busyThresholdMs: UInt32? = nil) {
@@ -34,6 +34,8 @@ public enum IdleSyncReason: String, CaseIterable, Sendable {
   case scroll
   /// The app ignoring touch and key events, which it drops rather than queues.
   case interaction
+  /// A display link delivering frames, unless it has delivered them without a break for longer than 2 s.
+  case displayLink
 }
 
 /// What a process reports whenever it goes busy or idle, or what keeps it busy changes.

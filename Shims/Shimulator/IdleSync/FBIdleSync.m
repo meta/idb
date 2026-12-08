@@ -28,14 +28,22 @@ const uint64_t FBIdleSyncDefaultBusyThresholdMs = 8;
 static const uint64_t FBIdleQuietWindowMs = 100;
 // An animation longer than this is a spinner or a loop, which never ends while the UI waits.
 static const double FBIdleLongestTrackedAnimationSeconds = 2.0;
+// A display link that has delivered frames without a break for longer than this drives a loop, for the same reason.
+static const uint64_t FBIdleLongestTrackedFramesMs = 2000;
+// On the main thread, a gap in a link's frames shorter than this is not a break: the main thread was stalled, which
+// the main run loop tracker counts itself.
+static const uint64_t FBIdleLongestMainThreadStallMs = 1000;
 
-// Main thread work shorter than this is a timer or a display link tick with nothing to show.
+// Main thread work shorter than this is not counted as main thread work. Display link frames are counted by their own
+// tracker, however short.
 static _Atomic(uint64_t) sBusyThresholdMs = FBIdleSyncDefaultBusyThresholdMs;
 static _Atomic(bool) sMainAwake = false;
 static _Atomic(uint64_t) sMainWakeAtMs = 0;
 static _Atomic(uint64_t) sMainLastWorkEndMs = 0;
 static _Atomic(uint64_t) sAnimationsUntilMs = 0;
 static _Atomic(uint64_t) sLastScrollMs = 0;
+static _Atomic(uint64_t) sLastFrameMs = 0;
+static _Atomic(int) sFramesInProgress = 0;
 // Whether the app ignores touch and key events (`-[UIApplication beginIgnoringInteractionEvents]`, which UIKit also
 // counts through during some transitions), as last seen on the main thread, and when it last stopped.
 static _Atomic(bool) sIgnoringInteraction = false;
@@ -58,10 +66,11 @@ static uint64_t FBIdleNowMs(void)
   return (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000;
 }
 
-static void FBIdleExtendAnimations(uint64_t untilMs)
+// Raises `value` to `ms`, never lowering it: writers on several threads can arrive out of order.
+static void FBIdleStoreLatest(_Atomic(uint64_t) *value, uint64_t ms)
 {
-  uint64_t current = atomic_load(&sAnimationsUntilMs);
-  while (untilMs > current && !atomic_compare_exchange_weak(&sAnimationsUntilMs, &current, untilMs)) {}
+  uint64_t current = atomic_load(value);
+  while (ms > current && !atomic_compare_exchange_weak(value, &current, ms)) {}
 }
 
  #pragma mark - Main run loop
@@ -157,7 +166,7 @@ static void FBIdleAddAnimation(CALayer *layer, SEL selector, CAAnimation *animat
   if (!isfinite(seconds) || seconds > FBIdleLongestTrackedAnimationSeconds) {
     return;
   }
-  FBIdleExtendAnimations(FBIdleNowMs() + (uint64_t)(seconds * 1000));
+  FBIdleStoreLatest(&sAnimationsUntilMs, FBIdleNowMs() + (uint64_t)(seconds * 1000));
 }
 
 static void FBIdleObserveAnimations(void)
@@ -294,6 +303,160 @@ static void FBIdleObserveScrolling(void)
   method_setImplementation(method, (IMP)FBIdleSetContentOffset);
 }
 
+ #pragma mark - Display links
+
+// Whether the app has resumed a paused display link since its last frame. Held by the link as well as its stand-in,
+// so a pause can reach it without the link's target, and it holds nothing itself.
+@interface FBIdleLinkResume : NSObject
+{
+  @public
+  _Atomic(bool) _resumed;
+}
+@end
+
+@implementation FBIdleLinkResume
+@end
+
+// Stands in as a display link's target and notes each frame the link delivers, on whatever thread runs it, before
+// passing it on. A paused, removed or invalidated link delivers nothing; only a resume is noted, to start a new run.
+@interface FBIdleDisplayLinkTarget : NSObject
+@property (nonatomic, readonly) FBIdleLinkResume *resume;
+@end
+
+@implementation FBIdleDisplayLinkTarget
+{
+  id _target;
+  SEL _selector;
+  FBIdleLinkResume *_resume;
+  _Atomic(uint64_t) _runStartMs;
+  _Atomic(uint64_t) _lastFrameEndMs;
+}
+
+- (instancetype)initWithTarget:(id)target selector:(SEL)selector
+{
+  if (self = [super init]) {
+    _target = [target retain];
+    _selector = selector;
+    _resume = [[FBIdleLinkResume alloc] init];
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  [_resume release];
+  [_target release];
+  [super dealloc];
+}
+
+- (FBIdleLinkResume *)resume
+{
+  return _resume;
+}
+
+- (void)frame:(CADisplayLink *)link
+{
+  // A link that delivers fewer than two frames per settle window is a timer, not frame-by-frame work, and is not
+  // tracked; for the others, the settle window after a frame always covers the next one.
+  uint64_t intervalMs = (uint64_t)(MAX(0, link.targetTimestamp - link.timestamp) * 1000);
+  bool tracked = 2 * intervalMs <= FBIdleQuietWindowMs;
+  bool counted = false;
+  if (tracked) {
+    uint64_t start = FBIdleNowMs();
+    uint64_t previousEnd = atomic_load(&_lastFrameEndMs);
+    // A resumed link, a wall clock that stepped back, or a break since the last frame ended starts a new run of
+    // frames. Off the main thread nothing else sees the thread's work, so any gap longer than the settle window is a
+    // break there.
+    uint64_t longestGap = pthread_main_np() != 0 ? FBIdleLongestMainThreadStallMs : FBIdleQuietWindowMs;
+    bool resumed = atomic_exchange(&_resume->_resumed, false);
+    if (resumed || start < previousEnd || start - previousEnd > longestGap) {
+      atomic_store(&_runStartMs, start);
+    }
+    counted = start - atomic_load(&_runStartMs) < FBIdleLongestTrackedFramesMs;
+  }
+  // A counted frame holds while its callback runs, however long, and through the settle window after it.
+  if (counted) {
+    atomic_fetch_add(&sFramesInProgress, 1);
+  }
+  // A callback that invalidates the link releases the link's only reference to this stand-in, and with it the app's
+  // target.
+  [self retain];
+  @try {
+    [_target performSelector:_selector withObject:link];
+  } @finally {
+    // However the callback ends, so a frame never stays in progress.
+    uint64_t end = FBIdleNowMs();
+    if (tracked) {
+      atomic_store(&_lastFrameEndMs, end);
+    }
+    [self release];
+    if (counted) {
+      FBIdleStoreLatest(&sLastFrameMs, end);
+      atomic_fetch_sub(&sFramesInProgress, 1);
+    }
+  }
+}
+
+@end
+
+static id (*sOriginalDisplayLink)(id, SEL, id, SEL);
+static id (*sOriginalScreenDisplayLink)(id, SEL, id, SEL);
+static void (*sOriginalSetPaused)(id, SEL, BOOL);
+static const char FBIdleLinkResumeKey = 0;
+
+static id FBIdleKeepResume(id link, FBIdleDisplayLinkTarget *standIn)
+{
+  if (link != nil) {
+    objc_setAssociatedObject(link, &FBIdleLinkResumeKey, standIn.resume, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  return link;
+}
+
+static id FBIdleDisplayLink(id cls, SEL selector, id target, SEL action)
+{
+  FBIdleDisplayLinkTarget *standIn =
+  [[[FBIdleDisplayLinkTarget alloc] initWithTarget:target selector:action] autorelease];
+  return FBIdleKeepResume(sOriginalDisplayLink(cls, selector, standIn, @selector(frame:)), standIn);
+}
+
+static id FBIdleScreenDisplayLink(id screen, SEL selector, id target, SEL action)
+{
+  FBIdleDisplayLinkTarget *standIn =
+  [[[FBIdleDisplayLinkTarget alloc] initWithTarget:target selector:action] autorelease];
+  return FBIdleKeepResume(sOriginalScreenDisplayLink(screen, selector, standIn, @selector(frame:)), standIn);
+}
+
+static void FBIdleSetPaused(CADisplayLink *link, SEL selector, BOOL paused)
+{
+  if (!paused && link.paused) {
+    FBIdleLinkResume *resume = objc_getAssociatedObject(link, &FBIdleLinkResumeKey);
+    if (resume != nil) {
+      atomic_store(&resume->_resumed, true);
+    }
+  }
+  sOriginalSetPaused(link, selector, paused);
+}
+
+// The public ways to make a display link.
+static void FBIdleObserveDisplayLinks(void)
+{
+  Method link = class_getClassMethod([CADisplayLink class], @selector(displayLinkWithTarget:selector:));
+  if (link != NULL) {
+    sOriginalDisplayLink = (void *)method_getImplementation(link);
+    method_setImplementation(link, (IMP)FBIdleDisplayLink);
+  }
+  Method screen = class_getInstanceMethod([UIScreen class], @selector(displayLinkWithTarget:selector:));
+  if (screen != NULL) {
+    sOriginalScreenDisplayLink = (void *)method_getImplementation(screen);
+    method_setImplementation(screen, (IMP)FBIdleScreenDisplayLink);
+  }
+  Method setPaused = class_getInstanceMethod([CADisplayLink class], @selector(setPaused:));
+  if (setPaused != NULL) {
+    sOriginalSetPaused = (void *)method_getImplementation(setPaused);
+    method_setImplementation(setPaused, (IMP)FBIdleSetPaused);
+  }
+}
+
  #pragma mark - Sampling
 
 FBIdleSyncSample FBIdleSyncSampleNow(void)
@@ -312,17 +475,22 @@ FBIdleSyncSample FBIdleSyncSampleNow(void)
   uint64_t lastWorkEnd = atomic_load(&sMainLastWorkEndMs);
   uint64_t animationsUntil = atomic_load(&sAnimationsUntilMs);
   uint64_t lastScroll = atomic_load(&sLastScrollMs);
+  // In progress before the end time: a frame stores its end time before it stops counting as in progress.
+  bool frameInProgress = atomic_load(&sFramesInProgress) > 0;
+  uint64_t lastFrame = atomic_load(&sLastFrameMs);
   uint64_t interactionResumed = atomic_load(&sInteractionResumedMs);
   // Each condition holds through the settle window after it last held; one that ended after `now` was read holds.
   FBIdleSyncSample sample = {
     .mainBusy = working || lastWorkEnd + FBIdleQuietWindowMs > now,
     .animating = animationsUntil + FBIdleQuietWindowMs > now,
     .scrolling = lastScroll + FBIdleQuietWindowMs > now,
+    .displayLinkActive = frameInProgress || lastFrame + FBIdleQuietWindowMs > now,
     .ignoringInteraction = atomic_load(&sIgnoringInteraction) || interactionResumed + FBIdleQuietWindowMs > now,
     .lastInputAt = atomic_load(&sLastInputMs),
     .at = now,
   };
-  sample.idleSince = MAX(MAX(lastWorkEnd, animationsUntil), MAX(lastScroll, interactionResumed)) + FBIdleQuietWindowMs;
+  sample.idleSince =
+  MAX(MAX(MAX(lastWorkEnd, animationsUntil), MAX(lastScroll, interactionResumed)), lastFrame) + FBIdleQuietWindowMs;
   return sample;
 }
 
@@ -350,6 +518,7 @@ __attribute__((constructor)) static void FBIdleSyncLoad(void)
     FBIdleObserveAnimations();
     FBIdleObserveScrolling();
     FBIdleObserveInput();
+    FBIdleObserveDisplayLinks();
     // The main run loop observer is installed on the main thread once the app's run loop exists.
     dispatch_async(dispatch_get_main_queue(), ^{
       FBIdleObserveHostReads();

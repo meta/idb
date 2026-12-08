@@ -17,6 +17,9 @@ typedef struct {
   bool animating;
   // A scroll view in a window moved its content within the settle window.
   bool scrolling;
+  // A display link delivered a frame within the settle window, unless it has delivered frames without a break for
+  // longer than the cap.
+  bool displayLinkActive;
   // The app ignores touch and key events, or stopped within the settle window.
   bool ignoringInteraction;
   // Wall-clock milliseconds when the process last finished handling the end of a touch sequence or a key press, or 0
@@ -32,7 +35,8 @@ typedef struct {
 // What keeps the process busy now. Everything reads idle in a process that was not armed.
 FBIdleSyncSample FBIdleSyncSampleNow(void);
 
-// Main-thread work shorter than this does not make the process busy; `FBIdleSyncDefaultBusyThresholdMs` until set.
+// Main-thread work shorter than this is not counted as main-thread work; `FBIdleSyncDefaultBusyThresholdMs` until
+// set.
 void FBIdleSyncSetBusyThreshold(uint64_t milliseconds);
 
 extern const uint64_t FBIdleSyncDefaultBusyThresholdMs;
