@@ -167,6 +167,8 @@ public enum BridgeAXWire {
     /// explicitly named application exits. Addressed like `describe`: a pid, or the frontmost application,
     /// which the stream follows as it changes.
     case quiet
+    /// Reads the element VoiceOver's cursor is on, as `hittest` reads the element at a point.
+    case voiceOverFocus = "voiceover-focus"
   }
 
   /// The fields of a request, in both spellings the guest accepts them in.

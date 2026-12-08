@@ -72,6 +72,7 @@ NS_ASSUME_NONNULL_BEGIN
                           displayIdentifier:(uint32_t)displayID
                                  clientType:(NSUInteger)clientType
                                       error:(NSError **)error;
+- (nullable FBAXElementHit *)voiceOverFocusedElementWithError:(NSError **)error;
 - (nullable FBAXWriteOutcome *)performAction:(FBAXAction)action onElement:(FBAXElement *)element error:(NSError **)error;
 - (nullable FBAXWriteOutcome *)setValue:(id)value onElement:(FBAXElement *)element error:(NSError **)error;
 - (nullable FBAXFrontmostOutcome *)windowServerFrontmostWithError:(NSError **)error;

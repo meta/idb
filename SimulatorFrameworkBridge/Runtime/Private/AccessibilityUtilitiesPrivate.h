@@ -43,6 +43,23 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)unlockDevice;
 @end
 
+/**
+ * The client of VoiceOver's accessibility server, in the VoiceOver process. VoiceOver answers only a client
+ * holding the `com.apple.accessibility.api` entitlement; any other gets nil and a zero frame, the same answers
+ * as when VoiceOver has nothing to report.
+ */
+@interface AXVoiceOverServer : NSObject
+/**
+ * The element VoiceOver's cursor is on, as the serialized AXUIElement `_AXUIElementCreateWithData` takes, or
+ * nil when VoiceOver is off or its cursor is on nothing.
+ */
+- (nullable NSData *)currentFocusedElement;
+@end
+
+@protocol AXVoiceOverServerClass <NSObject>
++ (nullable AXVoiceOverServer *)server;
+@end
+
 // `bool` rather than `BOOL`: the same in the ABI on arm64, and imported into Swift as `Bool` on every
 // architecture.
 typedef bool (*FBAXAccessibilitySettingGetFn)(void);

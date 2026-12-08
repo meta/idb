@@ -176,6 +176,13 @@ typedef int32_t (*FBAXCopyElementAtPositionFn)(void *application, float x, float
 typedef void *(*FBAXCreateSystemWideFn)(void);
 
 /**
+ * _AXUIElementCreateWithData(data) — the element a serialized AXUIElement names, as
+ * `-[AXVoiceOverServer currentFocusedElement]` serializes one. Returns a **+1 retained** element owned by the
+ * caller, or NULL for data that names no element. **Borrows** the data.
+ */
+typedef void *(*FBAXCreateWithDataFn)(CFDataRef data);
+
+/**
  * AXUIElementGetPid(element, &pid) — the element's owning process. **Borrows** the element and
  * transfers no ownership.
  */

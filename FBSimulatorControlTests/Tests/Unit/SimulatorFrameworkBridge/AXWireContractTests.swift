@@ -118,6 +118,7 @@ struct AXWireContractTests {
       .settingsSet: "settings-set",
       .settingsObserve: "settings-observe",
       .quiet: "quiet",
+      .voiceOverFocus: "voiceover-focus",
     ]
     #expect(Set(AXWire.Verb.allCases) == Set(expected.keys), "every verb must have its wire value pinned")
     for (verb, wireValue) in expected {

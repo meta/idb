@@ -12,6 +12,9 @@
 #import <objc/runtime.h>
 #import <sys/sysctl.h>
 
+#import <mach-o/dyld.h>
+#import <mach-o/getsect.h>
+
 #import "Private/AXPAttributes.h"
 #import "Private/AXPTranslationPrivate.h"
 #import "Private/AXRuntimePrivate.h"
@@ -596,6 +599,8 @@ static const FBAXBoundSelector kFBAXBoundSelectors[] = {
   {"AXSettings", "setButtonShapesEnabled:", NO, "v@:B"},
   {"AXSettings", "enhanceBackgroundContrastEnabled", NO, "B@:"},
   {"AXSettings", "setEnhanceBackgroundContrastEnabled:", NO, "v@:B"},
+  {"AXVoiceOverServer", "server", YES, "@@:"},
+  {"AXVoiceOverServer", "currentFocusedElement", NO, "@@:"},
   // AccessibilityPlatformTranslation
   {"AXPTranslator", "sharediOSInstance", YES, "@@:"},
   {"AXPTranslator", "frontmostApplicationWithDisplayId:bridgeDelegateToken:", NO, "@@:I@"},
@@ -690,6 +695,8 @@ typedef struct {
   // Turns application accessibility back on after turning an assistive technology off cleared it. Optional:
   // without it the setting is written and nothing is restored.
   FBAXAccessibilitySettingSetFn applicationAccessibilitySetEnabled;
+  // Optional: without it the VoiceOver cursor cannot be read, and nothing else is affected.
+  FBAXCreateWithDataFn createWithData;  // returns +1
   // The single-fetch read's entry points. Optional as a group, for the same reason the snapshot selector
   // is resolved lazily: a runtime without them loses that one path and keeps every other.
   FBAXValueGetTypeFn valueGetType;                                  // borrows
@@ -1329,6 +1336,87 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
 
 #pragma mark - The live runtime
 
+const FBAXVoiceOverReplyWait FBAXVoiceOverReplyDefaultWait = {
+  .noReplySeconds = 0.75,
+  .waitSeconds = 4.0,
+  .interval = 0.25,
+};
+
+static double FBAXVoiceOverWaitNow(void)
+{
+  return CFAbsoluteTimeGetCurrent();
+}
+
+static void FBAXVoiceOverWaitSleep(double seconds)
+{
+  usleep((useconds_t)(seconds * USEC_PER_SEC));
+}
+
+@implementation FBAXVoiceOverCursorReply
+
+- (instancetype)initWithElement:(nullable id)element answered:(BOOL)answered
+{
+  self = [super init];
+  if (self) {
+    _element = element;
+    _answered = answered;
+  }
+  return self;
+}
+
+@end
+
+FBAXVoiceOverCursorReply *FBAXReadVoiceOverCursor(id _Nullable (^read)(void), FBAXVoiceOverReplyWait wait)
+{
+  double (*now)(void) = wait.now ?: FBAXVoiceOverWaitNow;
+  void (*sleep)(double) = wait.sleep ?: FBAXVoiceOverWaitSleep;
+  const double deadline = now() + wait.waitSeconds;
+  while (true) {
+    const double asked = now();
+    id answer = read();
+    if (answer || now() - asked < wait.noReplySeconds) {
+      return [[FBAXVoiceOverCursorReply alloc] initWithElement:answer answered:YES];
+    }
+    if (now() >= deadline) {
+      return [[FBAXVoiceOverCursorReply alloc] initWithElement:nil answered:NO];
+    }
+    sleep(wait.interval);
+  }
+}
+
+FBAXEntitlementPresence FBAXMainExecutableEntitlement(NSString *key)
+{
+  unsigned long size = 0;
+  const uint8_t *bytes = getsectiondata((const struct mach_header_64 *)_dyld_get_image_header(0), "__TEXT", "__entitlements", &size);
+  if (!bytes || size == 0) {
+    return FBAXEntitlementPresenceUnknown;
+  }
+  NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:size freeWhenDone:NO];
+  id entitlements = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+  if (![entitlements isKindOfClass:NSDictionary.class]) {
+    return FBAXEntitlementPresenceUnknown;
+  }
+  id value = ((NSDictionary *)entitlements)[key];
+  return [value isKindOfClass:NSNumber.class] && [value boolValue] ? FBAXEntitlementPresenceGranted : FBAXEntitlementPresenceAbsent;
+}
+
+NSString *_Nullable FBAXVoiceOverNoCursorFailure(FBAXEntitlementPresence entitlement, FBAXProcessPresence voiceOver)
+{
+  if (entitlement == FBAXEntitlementPresenceAbsent) {
+    return @"VoiceOver named no cursor element, and this bridge lacks the com.apple.accessibility.api entitlement VoiceOver requires before it answers";
+  }
+  if (entitlement != FBAXEntitlementPresenceGranted) {
+    return @"VoiceOver named no cursor element, and this bridge's entitlements could not be read to tell that from a refusal";
+  }
+  if (voiceOver == FBAXProcessPresenceGone) {
+    return @"VoiceOver is on, but its process is not running yet";
+  }
+  if (voiceOver != FBAXProcessPresenceRunning) {
+    return @"VoiceOver named no cursor element, and whether its process is running could not be read";
+  }
+  return nil;
+}
+
 @implementation FBAXLiveRuntime
 {
   XCTAccessibilityFramework *_framework;
@@ -1388,6 +1476,7 @@ static NSString *const kFrontboardVisibilityEndowment = @"com.apple.frontboard.v
   _functions.fullKeyboardAccessEnabled = dlsym(RTLD_DEFAULT, "_AXSFullKeyboardAccessEnabled");
   _functions.fullKeyboardAccessSetEnabled = dlsym(RTLD_DEFAULT, "_AXSFullKeyboardAccessSetEnabled");
   _functions.applicationAccessibilitySetEnabled = dlsym(RTLD_DEFAULT, "_AXSApplicationAccessibilitySetEnabled");
+  _functions.createWithData = dlsym(RTLD_DEFAULT, "_AXUIElementCreateWithData");
   // Optional for the same reason, and checked where the single-fetch read uses them.
   _functions.valueGetType = dlsym(RTLD_DEFAULT, "AXValueGetType");
   _functions.valueGetValue = dlsym(RTLD_DEFAULT, "AXValueGetValue");
@@ -1939,6 +2028,75 @@ static NSError *FBAXSnapshotFailure(NSInteger code, NSString *description)
     : [FBAXHitTestOutcome failed:@"Could not wrap the display hit element"];
   });
   return outcome ?: [FBAXHitTestOutcome failed:@"Display hit testing did not return an outcome"];
+}
+
+- (FBAXHitTestOutcome *)voiceOverFocusedElement
+{
+  if (!_functions.voiceOverEnabled || !_functions.createWithData) {
+    return [FBAXHitTestOutcome failed:@"reading the VoiceOver cursor is unsupported on this runtime"];
+  }
+  // The stored preference, not `_AXSVoiceOverTouchEnabled`: this guest may outlive the VoiceOver setting it
+  // started with, and libAccessibility's getter keeps the value it first cached.
+  if (!FBAXStoredAccessibilityPreference(@"VoiceOverTouchEnabled")) {
+    return [FBAXHitTestOutcome failed:@"VoiceOver is off"];
+  }
+  Class<AXVoiceOverServerClass> serverClass = (Class<AXVoiceOverServerClass>)objc_lookUpClass("AXVoiceOverServer");
+  if (!serverClass) {
+    return [FBAXHitTestOutcome failed:@"AXVoiceOverServer is unavailable"];
+  }
+  // A server of its own per attempt, not the shared `+server`: that one keeps its connection to the VoiceOver
+  // process it first reached, and answers nothing once VoiceOver has been turned off and on again.
+  __block NSString *serverFailure = nil;
+  FBAXVoiceOverCursorReply *reply = FBAXReadVoiceOverCursor(^id _Nullable {
+    AXVoiceOverServer *server = [[(Class)serverClass alloc] init];
+    if (!server || ![server respondsToSelector:@selector(currentFocusedElement)]) {
+      serverFailure = server ? @"AXVoiceOverServer cannot report its cursor element" : @"AXVoiceOverServer could not be created";
+      return NSNull.null;
+    }
+    return [server currentFocusedElement];
+  }, FBAXVoiceOverReplyDefaultWait);
+  if (serverFailure) {
+    return [FBAXHitTestOutcome failed:serverFailure];
+  }
+  // `id`, not the declared `NSData *`: what the private server answers with is checked, not assumed.
+  id answer = reply.element;
+  if (!answer && !reply.answered) {
+    return [FBAXHitTestOutcome failed:[NSString stringWithFormat:@"VoiceOver did not answer within %.0f s; it may still be starting", FBAXVoiceOverReplyDefaultWait.waitSeconds]];
+  }
+  if (!answer) {
+    NSString *failure = FBAXVoiceOverNoCursorFailure(
+      FBAXMainExecutableEntitlement(@"com.apple.accessibility.api"),
+      FBAXSimulatorProcessPresence("vot")
+    );
+    return failure ? [FBAXHitTestOutcome failed:failure] : [FBAXHitTestOutcome empty];
+  }
+  if (![answer isKindOfClass:NSData.class]) {
+    return [FBAXHitTestOutcome failed:[NSString stringWithFormat:@"AXVoiceOverServer answered with %@, not a serialized element", NSStringFromClass([answer class])]];
+  }
+  NSData *data = answer;
+  if (data.length == 0) {
+    return [FBAXHitTestOutcome failed:@"AXVoiceOverServer answered with an empty serialized element"];
+  }
+  void *raw = _functions.createWithData((__bridge CFDataRef)data);
+  FBAXElementRef *cursor = raw ? [[FBAXElementRef alloc] initWithOwnedElement:raw] : nil;
+  if (!cursor) {
+    return [FBAXHitTestOutcome failed:@"VoiceOver named a cursor element the runtime could not resolve"];
+  }
+  __block pid_t owningPid = 0;
+  int32_t pidError = [cursor axErrorFromElement:^int32_t (void *element) {
+    return self->_functions.getPid(element, &owningPid);
+  }];
+  if (pidError != FBAXErrorSuccess || owningPid <= 0) {
+    return pidError == FBAXErrorSuccess ? [FBAXHitTestOutcome failed:@"the VoiceOver cursor element reported no pid"]
+    : [FBAXHitTestOutcome failedWithAXError:pidError];
+  }
+  XCAccessibilityElement *element = [cursor objectFromElement:^id _Nullable (void *reference) {
+    return [self->_elementClass elementWithAXUIElement:reference];
+  }];
+  if (!element) {
+    return [FBAXHitTestOutcome failed:@"failed to wrap the VoiceOver cursor element"];
+  }
+  return [FBAXHitTestOutcome hit:element owningProcessIdentifier:owningPid];
 }
 
 - (FBAXHitTestOutcome *)hitTestAtPoint:(CGPoint)point processIdentifier:(pid_t)pid

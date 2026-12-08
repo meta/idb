@@ -542,6 +542,14 @@ typedef void (^FBAXQuiescenceHandler)(FBAXQuiescenceReport report, pid_t pid);
                             clientType:(NSUInteger)clientType;
 
 /**
+ * The element VoiceOver's cursor is on, in whichever application owns it, asked of VoiceOver itself rather than
+ * of any application. `Hit` names the element and its process; `Empty` means VoiceOver is on and answered that its
+ * cursor is on nothing; `Failed` says why it could not be asked, or why its answer could not be read, VoiceOver
+ * being off among them.
+ */
+- (FBAXHitTestOutcome *)voiceOverFocusedElement;
+
+/**
  * Performs a semantic action on an element handle, in one round trip. Whether the element advertises the
  * action is not checked: the runtime reports an unadvertised action as a success.
  */

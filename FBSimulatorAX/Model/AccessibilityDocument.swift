@@ -136,6 +136,8 @@ public struct AccessibilityTargetDescriptor: Sendable, Equatable, Encodable {
     case application
     case point
     case marker
+    /// The element VoiceOver's cursor is on.
+    case voiceOverFocus = "voiceover_focus"
   }
 
   public let kind: Kind
@@ -180,6 +182,8 @@ public struct AccessibilityTargetDescriptor: Sendable, Equatable, Encodable {
   public static func marker(value: String, matchKey: String) -> AccessibilityTargetDescriptor {
     AccessibilityTargetDescriptor(kind: .marker, value: value, matchKey: matchKey)
   }
+
+  public static let voiceOverFocus = AccessibilityTargetDescriptor(kind: .voiceOverFocus)
 
   enum CodingKeys: String, CodingKey {
     case kind

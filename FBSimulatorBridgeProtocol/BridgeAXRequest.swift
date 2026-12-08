@@ -125,6 +125,9 @@ public struct BridgeAXReadOptions: Codable, Sendable, Equatable {
     pid: Int32?, busyThresholdMs: Int?, quietWindowMs: Int?, displayID: UInt32? = nil,
     method: BridgeAXFrontmostMethod = .windowServer, x: Double = 0, y: Double = 0)
   case displays
+  /// The element VoiceOver's cursor is on, wherever it is on screen, read as a hit-test reads the element at a
+  /// point. Answered with `BridgeAXAnswer.hitTest`: empty when VoiceOver has no cursor element.
+  case voiceOverFocus(attributes: [String]?)
 
   // Swift names an unlabelled payload `_0`; these name it for what it holds.
   private enum WriteCodingKeys: String, CodingKey { case _0 = "request" }
@@ -144,6 +147,7 @@ public struct BridgeAXReadOptions: Codable, Sendable, Equatable {
     case .deviceSettingChanges: .settingsObserve
     case .quiescence: .quiet
     case .displays: .displays
+    case .voiceOverFocus: .voiceOverFocus
     }
   }
 
@@ -151,7 +155,7 @@ public struct BridgeAXReadOptions: Codable, Sendable, Equatable {
   /// beside a read is idempotent, so the read stays replayable.
   public var mayRetry: Bool {
     switch self {
-    case .read, .readFrontmost, .hitTest, .deviceSettingRead, .displays: true
+    case .read, .readFrontmost, .hitTest, .deviceSettingRead, .displays, .voiceOverFocus: true
     case .write, .deviceSettingWrite, .deviceSettingChanges, .quiescence: false
     }
   }

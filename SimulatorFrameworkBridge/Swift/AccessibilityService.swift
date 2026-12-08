@@ -1125,13 +1125,48 @@ private final class AccessibilityRequest {
       return .failure(FBAXBridgeRuntimeFailureResponse(message: outcome.failureReason ?? "the hit-test failed", axError: outcome.axError, pid: pid))
     }
 
-    traversal.remainingNodes = 1
-    traversal.truncated = false
-    // maxDepth 0 reads just the hit element's own attributes (no child recursion).
     guard let reported = outcome.element else {
       return .failure(FBAXBridgeErrorResponse(message: "the hit-test reported an element but returned none"))
     }
     let hitElement = FBAXBridgeDescendHit(client: client, from: reported, at: point)
+    return try FBAXBridgeReadHit(
+      client: client, element: hitElement, pid: outcome.owningProcessIdentifier, attributes: attributes, displayID: displayID, subject: "hit element")
+  }
+
+  // Answers `voiceover-focus`: VoiceOver names its cursor element, which is read as a hit element is. It is not
+  // descended into, because it is already the element VoiceOver speaks.
+  fileprivate func FBAXBridgeVoiceOverFocus(client: FBAXClient, attributes: [String]?) throws -> BridgeAXOutcome<BridgeAXHitTestResponse> {
+    FBAXBridgeCountRoundTrip()
+    let outcome = try client.voiceOverFocusedElement()
+    switch outcome.status {
+    case FBAXHitTestStatus.hit:
+      break
+    case FBAXHitTestStatus.empty:
+      return .success(.empty)
+    case FBAXHitTestStatus.applicationUnavailable, FBAXHitTestStatus.applicationNotResponding, FBAXHitTestStatus.failed:
+      fallthrough
+    @unknown default:
+      return .failure(FBAXBridgeRuntimeFailureResponse(message: outcome.failureReason ?? "could not read the VoiceOver cursor", axError: outcome.axError, pid: nil))
+    }
+    guard let element = outcome.element else {
+      return .failure(FBAXBridgeErrorResponse(message: "VoiceOver reported a cursor element but returned none"))
+    }
+    return try FBAXBridgeReadHit(
+      client: client, element: element, pid: outcome.owningProcessIdentifier, attributes: attributes, displayID: nil, subject: "VoiceOver cursor element")
+  }
+
+  // Reads one element's own attributes, for an answer that names a single element.
+  fileprivate func FBAXBridgeReadHit(
+    client: FBAXClient,
+    element hitElement: FBAXElement,
+    pid owningPid: pid_t,
+    attributes: [String]?,
+    displayID: UInt32?,
+    subject: String
+  ) throws -> BridgeAXOutcome<BridgeAXHitTestResponse> {
+    traversal.remainingNodes = 1
+    traversal.truncated = false
+    // maxDepth 0 reads just the element's own attributes (no child recursion).
     let read = try FBAXBridgeBuildNode(
       client: client,
       element: hitElement,
@@ -1146,26 +1181,26 @@ private final class AccessibilityRequest {
     case FBAXReadStatus.applicationUnavailable:
       return .failure(
         FBAXBridgeTaggedErrorResponse(
-          message: "pid \(outcome.owningProcessIdentifier) has no accessibility server",
+          message: "pid \(owningPid) has no accessibility server",
           kind: .applicationUnavailable,
-          pid: outcome.owningProcessIdentifier
+          pid: owningPid
         ))
     case FBAXReadStatus.applicationNotResponding:
       return .failure(
         FBAXBridgeNotRespondingResponse(
-          message: "pid \(outcome.owningProcessIdentifier) did not respond to the read of the hit element before it timed out",
-          pid: outcome.owningProcessIdentifier
+          message: "pid \(owningPid) did not respond to the read of the \(subject) before it timed out",
+          pid: owningPid
         ))
     case FBAXReadStatus.failed:
       fallthrough
     @unknown default:
-      return .failure(FBAXBridgeRuntimeFailureResponse(message: "failed to read the hit element", axError: read.axError, pid: outcome.owningProcessIdentifier))
+      return .failure(FBAXBridgeRuntimeFailureResponse(message: "failed to read the \(subject)", axError: read.axError, pid: owningPid))
     }
     let node = read.node
     guard let node else {
-      return .failure(FBAXBridgeErrorResponse(message: "the hit element read reported success but returned no attributes"))
+      return .failure(FBAXBridgeErrorResponse(message: "the \(subject) read reported success but returned no attributes"))
     }
-    return .success(.element(node, pid: outcome.owningProcessIdentifier))
+    return .success(.element(node, pid: owningPid))
   }
 
   // MARK: - Writes
@@ -1570,6 +1605,8 @@ private final class AccessibilityRequest {
       return BridgeAXAnswer(
         try FBAXBridgeHitTest(
           client: client, point: CGPoint(x: x, y: y), pid: pid, attributes: attributes, displayID: displayID, clientType: clientType), BridgeAXAnswer.hitTest)
+    case let .voiceOverFocus(attributes):
+      return BridgeAXAnswer(try FBAXBridgeVoiceOverFocus(client: client, attributes: attributes), BridgeAXAnswer.hitTest)
     // Writes are point-addressed: a one-shot guest exits between requests, so an element handle cannot
     // survive one.
     case let .write(write):

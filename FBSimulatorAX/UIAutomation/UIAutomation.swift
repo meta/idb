@@ -189,6 +189,11 @@ public protocol UIAutomation: Sendable {
     options: AccessibilityRequestOptions
   ) async throws -> AccessibilityElementsResponse?
 
+  /// Reads the element VoiceOver's cursor is on, in whichever application owns it, serialized to the shared
+  /// schema. VoiceOver itself names the element, so nothing is injected into the application. `nil` when
+  /// VoiceOver is on and its cursor is on nothing; VoiceOver being off throws.
+  func voiceOverFocus(options: AccessibilityRequestOptions) async throws -> AccessibilityElementsResponse?
+
   /// Taps the element named by `query`. `.point` taps the coordinate; `.marker` taps the element's
   /// centre. `options.assertion` checks the element's value for its key before tapping.
   /// `options.duration` asks for a long-press; a backend whose press is instantaneous rejects it rather
@@ -257,6 +262,11 @@ public extension UIAutomation {
   /// Existing conformers that do not implement custom actions decline the operation.
   func performCustomAction(named name: String, on query: AccessibilityElementQuery) async throws {
     throw UIAutomationError.operationUnsupported(backend: .accessibility, operation: "Custom actions")
+  }
+
+  /// Only the AXBridge backends ask VoiceOver for its cursor.
+  func voiceOverFocus(options: AccessibilityRequestOptions) async throws -> AccessibilityElementsResponse? {
+    throw UIAutomationError.operationUnsupported(backend: .accessibility, operation: "Reading the VoiceOver cursor")
   }
 
   /// Taps the element named by `query` with no hold duration and no value assertion.

@@ -306,6 +306,25 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     }
   }
 
+  func voiceOverFocus(options: AccessibilityRequestOptions) async throws -> AccessibilityElementsResponse? {
+    // VoiceOver reports its cursor as itself; the guest has no way to read it as another client would.
+    if options.clientType != nil {
+      throw UIAutomationError.operationUnsupported(backend: backend, operation: "Reading the VoiceOver cursor as a named client")
+    }
+    return try await translatingBackendErrors {
+      let response = try await send(
+        .voiceOverFocus(attributes: AXWire.Node.fetchList(for: options.serializationKeys)),
+        queryTimeout: options.timing?.queryTimeout ?? simulator.accessibilityTiming.queryTimeout)
+      guard let hit = try AXTreeRead(hitTestResponse: response.answer) else {
+        return nil
+      }
+      let snapshot = AXTreeWalk.snapshot(fromTree: hit.tree, pid: hit.pid)
+      let formatted = AXNodeSerializer.formattedDescription(
+        ofSnapshot: snapshot, serialization: AXSerialization(options), collector: nil)
+      return AccessibilityElementsResponse(elements: .single(formatted)).withProvenance(backend: backend.name, target: .voiceOverFocus)
+    }
+  }
+
   func wait(
     _ query: AccessibilityElementQuery,
     timeout: TimeInterval,

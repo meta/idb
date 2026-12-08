@@ -234,7 +234,7 @@ $ idb ui describe General --format complete | jq '{backend, truncated, target, s
 |-------|-------------|
 | `elements` | The elements, always an array — even for a single-element read, which the other formats emit as a bare object |
 | `backend` | Which resolved backend served the read: `ax`, `ax-coresimulator`, `axbridge-oneshot`, `axbridge-persistent` or `axbridge-exclusive`. In idb, `--api axbridge` resolves to `axbridge-exclusive` because the companion owns a private warm guest |
-| `target` | What was asked for: `kind` is `frontmost`, `application`, `point` or `marker`, with the `pid`, `x`/`y` or `value`/`match_key` that named it |
+| `target` | What was asked for: `kind` is `frontmost`, `application`, `point`, `marker` or `voiceover_focus`, with the `pid`, `x`/`y` or `value`/`match_key` that named it |
 | `screen` | The bounds element frames are relative to |
 | `truncated` | Whether the read hit the depth or node bounds and stopped short of the whole tree |
 | `modal` | The blocking alert on screen, if there is one: whether it belongs to the system or the app, its element type, and its title |
@@ -424,6 +424,10 @@ Actions, frames and waits take no options and claim no client. A read that names
   - `.exclusive` reads over a guest of the caller's own, on a socket nobody else can discover, and holds its connection between reads. The guest exits when that connection closes, so it suits a process that owns the Simulator for its lifetime.
 
 A read can claim a [requesting client](#requesting-clients) with `AccessibilityRequestOptions.clientType`. Actions, frames and waits take no options and claim the client a default read resolves to.
+
+### The VoiceOver cursor
+
+`UIAutomation.voiceOverFocus(options:)` on `.axBridge` reads the element VoiceOver's cursor is on, in whichever process owns it — an application, SpringBoard or a widget — serialized as a point read is. The guest asks VoiceOver itself (its `AXVoiceOverServer`, which answers only a client holding the `com.apple.accessibility.api` entitlement, as `SimulatorFrameworkBridge` does) for the cursor element and reads that element's attributes, so nothing is injected into the application and no point is hit-tested. It answers `nil` when VoiceOver is on and its cursor is on nothing, and throws when VoiceOver is off or when the read names a client (`clientType`), since VoiceOver reports its cursor only as itself. The element's frame is the one its process reports, which for content hosted in another process, such as a widget, is in that process's coordinates. The host backends decline it.
 
 Operations reach the display a `DisplaySelection` names and fail rather than reach another; see the multiple displays section of [the `FBSimulatorControl` README](../FBSimulatorControl/README.md).
 

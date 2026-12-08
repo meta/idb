@@ -61,6 +61,8 @@ struct AccessibilityParametersTests {
         #"{"busyThresholdMs":5,"displayID":2,"method":"center-point","pid":8,"quietWindowMs":0,"verb":"quiet","x":6,"y":7}"#
       ),
       (.displays, #"{"verb":"displays"}"#),
+      (.voiceOverFocus(attributes: nil), #"{"verb":"voiceover-focus"}"#),
+      (.voiceOverFocus(attributes: ["XC_kAXXCAttributeLabel"]), #"{"attributes":["XC_kAXXCAttributeLabel"],"verb":"voiceover-focus"}"#),
     ]
   }
 

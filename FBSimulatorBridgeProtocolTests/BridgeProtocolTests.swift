@@ -124,21 +124,21 @@ struct BridgeProtocolTests {
   @Test
   func aResponseIsCheckedAgainstItsRequestWithoutDecodingItsAnswer() throws {
     let request = BridgeRequest(command: .accessibility(.displays), id: "fixture")
-    let frame = Data(#"{"version":7,"id":"fixture","result":{"exitCode":0,"answers":[{"accessibility":{"answer":{"ok":true,"displays":"not an inventory"}}}]}}"#.utf8)
+    let frame = Data(#"{"version":8,"id":"fixture","result":{"exitCode":0,"answers":[{"accessibility":{"answer":{"ok":true,"displays":"not an inventory"}}}]}}"#.utf8)
     try BridgeResponse.validate(frame, for: request)
     #expect(throws: (any Error).self, "the answer itself does not decode") { try BridgeResponse.decode(frame, for: request) }
     #expect(throws: BridgeProtocolError.mismatchedResponse) {
       try BridgeResponse.validate(frame, for: BridgeRequest(command: .accessibility(.displays), id: "other"))
     }
-    #expect(throws: BridgeProtocolError.unsupportedVersion(8)) {
-      try BridgeResponse.validate(Data(#"{"version":8,"id":"fixture","result":{}}"#.utf8), for: request)
+    #expect(throws: BridgeProtocolError.unsupportedVersion(9)) {
+      try BridgeResponse.validate(Data(#"{"version":9,"id":"fixture","result":{}}"#.utf8), for: request)
     }
   }
 
   @Test
   func refusesThePreviousGuestProtocolBeforeDecodingTheCommand() {
-    let request = Data(#"{"version":6,"id":"old","command":{"ping":{}}}"#.utf8)
-    #expect(throws: BridgeProtocolError.unsupportedVersion(6)) { try BridgeRequest.decode(request) }
+    let request = Data(#"{"version":7,"id":"old","command":{"ping":{}}}"#.utf8)
+    #expect(throws: BridgeProtocolError.unsupportedVersion(7)) { try BridgeRequest.decode(request) }
   }
 
   @Test
@@ -154,10 +154,10 @@ struct BridgeProtocolTests {
       #expect(BridgeRequest.identity(of: Data(text.utf8)) == nil, "\(text)")
     }
     // A newer peer's command shape is a version gap, not a malformed request.
-    #expect(throws: BridgeProtocolError.unsupportedVersion(8)) { try BridgeRequest.decode(Data(#"{"version":8,"id":"x","command":{"future":{}}}"#.utf8)) }
-    #expect(BridgeRequest.identity(of: Data(#"{"version":7,"id":"x","command":{"future":{}}}"#.utf8)) == "x")
-    #expect(BridgeRequest.identity(of: Data(#"{"version":7,"id":"x"}"#.utf8)) == "x")
-    #expect(BridgeRequest.identity(of: Data(#"{"version":7,"id":7,"command":{"ping":{}}}"#.utf8)) == nil)
+    #expect(throws: BridgeProtocolError.unsupportedVersion(9)) { try BridgeRequest.decode(Data(#"{"version":9,"id":"x","command":{"future":{}}}"#.utf8)) }
+    #expect(BridgeRequest.identity(of: Data(#"{"version":8,"id":"x","command":{"future":{}}}"#.utf8)) == "x")
+    #expect(BridgeRequest.identity(of: Data(#"{"version":8,"id":"x"}"#.utf8)) == "x")
+    #expect(BridgeRequest.identity(of: Data(#"{"version":8,"id":7,"command":{"ping":{}}}"#.utf8)) == nil)
   }
 
   @Test
@@ -197,7 +197,7 @@ struct BridgeProtocolTests {
       (#"{"shutdown":{}}"#, .shutdown),
     ]
     for (text, command) in fixtures {
-      let literal = #"{"command":"# + text + #","id":"fixture","version":7}"#
+      let literal = #"{"command":"# + text + #","id":"fixture","version":8}"#
       #expect(try BridgeRequest.decode(Data(literal.utf8)).command == command, "\(text)")
       #expect(String(decoding: try BridgeRequest(command: command, id: "fixture").encoded(), as: UTF8.self) == literal, "\(text)")
     }
@@ -258,14 +258,14 @@ struct BridgeProtocolTests {
 
   @Test
   func literalWireFixturesAndResponseVersionBoundary() throws {
-    let request = try BridgeRequest.decode(Data(#"{"version":7,"id":"fixture","command":{"dns":{"action":{"set":{"servers":["::1","1.1.1.1"]}}}}}"#.utf8))
+    let request = try BridgeRequest.decode(Data(#"{"version":8,"id":"fixture","command":{"dns":{"action":{"set":{"servers":["::1","1.1.1.1"]}}}}}"#.utf8))
     #expect(request.command == .dns(.set(servers: ["::1", "1.1.1.1"])))
     let success = Data(
-      #"{"version":7,"id":"fixture","result":{"exitCode":0,"answers":[{"health":{"answer":{"action":"clear","bundleID":"app","ok":true}}}]}}"#.utf8)
+      #"{"version":8,"id":"fixture","result":{"exitCode":0,"answers":[{"health":{"answer":{"action":"clear","bundleID":"app","ok":true}}}]}}"#.utf8)
     #expect(try BridgeResponse.decode(success, for: request).result == BridgeResult(exitCode: 0, answers: [.health(.clear(bundleID: "app", ok: true, error: nil))]))
-    let future = Data(#"{"version":8,"id":"fixture","result":{"exitCode":0,"answers":[]}}"#.utf8)
-    #expect(throws: BridgeProtocolError.unsupportedVersion(8)) { try BridgeResponse.decode(future, for: request) }
-    for text in [#"{"version":7,"result":{"exitCode":0,"answers":[]}}"#, #"{"version":7,"id":"different","result":{"exitCode":0,"answers":[]}}"#] {
+    let future = Data(#"{"version":9,"id":"fixture","result":{"exitCode":0,"answers":[]}}"#.utf8)
+    #expect(throws: BridgeProtocolError.unsupportedVersion(9)) { try BridgeResponse.decode(future, for: request) }
+    for text in [#"{"version":8,"result":{"exitCode":0,"answers":[]}}"#, #"{"version":8,"id":"different","result":{"exitCode":0,"answers":[]}}"#] {
       #expect(throws: BridgeProtocolError.mismatchedResponse) { try BridgeResponse.decode(Data(text.utf8), for: request) }
     }
   }

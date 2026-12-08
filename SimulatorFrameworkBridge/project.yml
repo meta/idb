@@ -76,8 +76,8 @@ targetTemplates:
         PRODUCT_MODULE_NAME: SimulatorFrameworkBridge
         SWIFT_VERSION: "6"
         OTHER_SWIFT_FLAGS: $(inherited) -parse-as-library -Wwarning DeprecatedDeclaration
-        # Ad-hoc sign with the bridge's private entitlements (TCC/HealthKit) so the
-        # services it drives are permitted inside the simulator.
+        # Ad-hoc sign with the bridge's private entitlements (TCC, HealthKit, and the accessibility API that
+        # VoiceOver's cursor server requires) so the services it drives are permitted inside the simulator.
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_ENTITLEMENTS: SimulatorFrameworkBridge.entitlements
         OTHER_LDFLAGS: $(inherited) -ObjC -Wl,-sectcreate,__TEXT,__entitlements,$(SRCROOT)/SimulatorFrameworkBridge.entitlements

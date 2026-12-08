@@ -54,6 +54,8 @@ struct BridgeAXRequestTests {
         #"{"quiescence":{"busyThresholdMs":5,"displayID":2,"method":"center-point","pid":8,"quietWindowMs":0,"x":6,"y":7}}"#
       ),
       (.displays, #"{"displays":{}}"#),
+      (.voiceOverFocus(attributes: nil), #"{"voiceOverFocus":{}}"#),
+      (.voiceOverFocus(attributes: ["XC_kAXXCAttributeLabel"]), #"{"voiceOverFocus":{"attributes":["XC_kAXXCAttributeLabel"]}}"#),
     ]
   }
 

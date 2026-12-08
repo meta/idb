@@ -62,7 +62,7 @@ extension BridgeAXRequest {
     case let .quiescence(_, busyThresholdMs, quietWindowMs, _, _, _, _):
       if let busyThresholdMs, busyThresholdMs < 0 { throw .negativeTunable(.busyThresholdMs, busyThresholdMs) }
       if let quietWindowMs, quietWindowMs < 0 { throw .negativeTunable(.quietWindowMs, quietWindowMs) }
-    case .hitTest, .write, .deviceSettingRead, .deviceSettingWrite, .deviceSettingChanges, .displays:
+    case .hitTest, .write, .deviceSettingRead, .deviceSettingWrite, .deviceSettingChanges, .displays, .voiceOverFocus:
       break
     }
   }
@@ -74,7 +74,7 @@ extension BridgeAXRequest {
     case let .hitTest(_, _, _, _, _, pid): pid
     case let .write(request): request.pid
     case let .quiescence(pid, _, _, _, _, _, _): pid
-    case .readFrontmost, .deviceSettingRead, .deviceSettingWrite, .deviceSettingChanges, .displays: nil
+    case .readFrontmost, .deviceSettingRead, .deviceSettingWrite, .deviceSettingChanges, .displays, .voiceOverFocus: nil
     }
   }
 
@@ -84,7 +84,7 @@ extension BridgeAXRequest {
     case let .read(_, _, displayID), let .readFrontmost(_, _, _, _, displayID), let .hitTest(_, _, _, _, displayID, _): displayID
     case let .write(request): request.displayID
     case let .quiescence(_, _, _, displayID, _, _, _): displayID
-    case .deviceSettingRead, .deviceSettingWrite, .deviceSettingChanges, .displays: nil
+    case .deviceSettingRead, .deviceSettingWrite, .deviceSettingChanges, .displays, .voiceOverFocus: nil
     }
   }
 }

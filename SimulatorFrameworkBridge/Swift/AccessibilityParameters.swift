@@ -24,6 +24,8 @@ public enum AccessibilityParameters {
     switch verb {
     case .displays:
       return .displays
+    case .voiceOverFocus:
+      return .voiceOverFocus(attributes: fields.attributes)
     case .settingsGet:
       return .deviceSettingRead(try fields.setting())
     case .settingsObserve:

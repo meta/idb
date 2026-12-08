@@ -86,4 +86,62 @@ BOOL FBAXSetAssistiveTechnologyKeepingApplicationAccessibility(void (*write)(boo
                                                                FBAXAssistiveTechnologyFunctions functions,
                                                                FBAXApplicationAccessibilityWatch watch);
 
+/** Whether this process's code signature grants an entitlement, as far as it could be read. */
+typedef NS_ENUM(NSInteger, FBAXEntitlementPresence) {
+  /** The signature's entitlements could not be read. */
+  FBAXEntitlementPresenceUnknown,
+  FBAXEntitlementPresenceGranted,
+  FBAXEntitlementPresenceAbsent,
+};
+
+/**
+ * Whether the main executable's entitlements grant `key` with a true value. A simulator process carries its
+ * entitlements in its own `__TEXT,__entitlements` section, so this reads that section.
+ */
+FBAXEntitlementPresence FBAXMainExecutableEntitlement(NSString *key);
+
+/**
+ * Why VoiceOver naming no cursor element cannot be taken as its cursor being on nothing, or nil when it can.
+ *
+ * `-[AXVoiceOverServer currentFocusedElement]` answers nil in three cases that look alike: its cursor is on
+ * nothing, the client lacks `com.apple.accessibility.api`, or VoiceOver's process (`vot`) is not serving yet.
+ * Only the first is an answer.
+ */
+NSString *_Nullable FBAXVoiceOverNoCursorFailure(FBAXEntitlementPresence entitlement, FBAXProcessPresence voiceOver);
+
+/** How long a VoiceOver cursor read waits for VoiceOver to answer. */
+typedef struct {
+  /** A nil answer that took at least this long is VoiceOver not replying, not its cursor being on nothing. */
+  double noReplySeconds;
+  /** How long to keep asking a VoiceOver that does not reply. */
+  double waitSeconds;
+  double interval;
+  /** The clock and the sleep the wait uses; `NULL` for the real ones. */
+  double(*_Nullable now)(void);
+  void(*_Nullable sleep)(double seconds);
+} FBAXVoiceOverReplyWait;
+
+/**
+ * No-reply at 0.75 s, asking for up to 4 s, every 0.25 s. Straight after VoiceOver is turned on its server
+ * answers nil after 1.0 s while it starts, then answers within 2-450 ms from 1.5 s on.
+ */
+extern const FBAXVoiceOverReplyWait FBAXVoiceOverReplyDefaultWait;
+
+/** What a VoiceOver cursor read got back. */
+@interface FBAXVoiceOverCursorReply : NSObject
+
+/** The element VoiceOver named, or nil. */
+@property (nullable, nonatomic, readonly, strong) id element;
+
+/** Whether VoiceOver replied: a nil `element` it replied with is its cursor naming nothing. */
+@property (nonatomic, readonly, assign) BOOL answered;
+
+- (instancetype)initWithElement:(nullable id)element answered:(BOOL)answered NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+
+@end
+
+/** Asks `read` for VoiceOver's cursor element until VoiceOver replies or `wait.waitSeconds` passes. */
+FBAXVoiceOverCursorReply *FBAXReadVoiceOverCursor(id _Nullable (^read)(void), FBAXVoiceOverReplyWait wait);
+
 NS_ASSUME_NONNULL_END

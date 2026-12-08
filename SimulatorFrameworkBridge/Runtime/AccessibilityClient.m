@@ -259,6 +259,16 @@ static id FBAXCopyAttributeContainers(id value)
   }
 }
 
+- (FBAXElementHit *)voiceOverFocusedElementWithError:(NSError **)error
+{
+  @try {
+    return [[FBAXElementHit alloc] initWithOutcome:[_runtime voiceOverFocusedElement]];
+  } @catch (NSException *exception) {
+    FBAXClientException(exception, error);
+    return nil;
+  }
+}
+
 - (FBAXFrontmostOutcome *)windowServerFrontmostOnDisplay:(uint32_t)displayID error:(NSError **)error
 {
   @try {
