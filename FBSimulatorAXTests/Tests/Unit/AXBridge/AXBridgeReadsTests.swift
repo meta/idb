@@ -11,6 +11,7 @@ import FBSimulatorBridgeProtocol
 @testable import FBSimulatorControl
 @testable import FBSimulatorServices
 import Foundation
+import Testing
 import XCTest
 
 /// Coverage for the axbridge read path that does not require a live simulator.
@@ -1133,6 +1134,7 @@ final class AXBridgeReadsTests: XCTestCase {
     let (reader, transport) = try nativeWaitReader(responses: [
       tapMatchingEnvelope(), waitErrorEnvelope("assertion_failed"),
       tapMatchingEnvelope(), waitErrorEnvelope("assertion_failed"),
+      tapMatchingEnvelope(), waitErrorEnvelope("assertion_failed"),
     ])
     do {
       try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions())
@@ -1141,8 +1143,8 @@ final class AXBridgeReadsTests: XCTestCase {
     }
     let reads = await transport.readCount
     let writes = await transport.writeCount
-    XCTAssertEqual(reads, 2)
-    XCTAssertEqual(writes, 2)
+    XCTAssertEqual(reads, 3)
+    XCTAssertEqual(writes, 3)
   }
 
   func testMarkerSetValueRetriesAMovedElement() async throws {
@@ -3092,6 +3094,61 @@ final class AXKeySetTests: XCTestCase {
   func testEverythingIncludesTheKeysThatCostExtraGuestWork() {
     XCTAssertTrue(AXKeys.everything.contains(.interactable))
     XCTAssertTrue(AXKeys.everything.contains(.occludedBy))
+  }
+}
+
+@Suite
+struct AXBridgeMovedMarkerTapTests {
+  private func match(atY y: Int) throws -> Data {
+    try treeAnswer(
+      [
+        AXWire.Node.label.rawValue: "General",
+        AXWire.Node.frame.rawValue: CGRectCreateDictionaryRepresentation(
+          CGRect(x: 10, y: y, width: 100, height: 44)),
+      ], pid: 42)
+  }
+
+  private func moved() throws -> Data {
+    try failureAnswer("the element at the point changed", kind: "assertion_failed", pid: 42)
+  }
+
+  private func reader(responses: [Data]) -> (AXBridgeUIAutomation, StubAXBridgeWaitTransport) {
+    let transport = StubAXBridgeWaitTransport(responses: responses)
+    let reader = AXBridgeUIAutomation(
+      simulator: SimulatorTestSupport.testableSimulator(withDevice: AXBridgeWaitDevice()),
+      transport: transport, persistence: .exclusive)
+    return (reader, transport)
+  }
+
+  @Test
+  func aMarkerThatMovesTwiceIsPressedAtItsSettledPosition() async throws {
+    let (reader, transport) = try reader(responses: [
+      match(atY: 100), moved(), match(atY: 140), moved(),
+      match(atY: 180), writtenAnswer(pid: 42),
+    ])
+    try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions())
+    #expect(await transport.readCount == 3)
+    #expect(await transport.writeCount == 3)
+    let writeY = await transport.requests.compactMap { request -> Double? in
+      guard case let .write(write) = request else { return nil }
+      return write.y
+    }
+    #expect(writeY == [122, 162, 202])
+  }
+
+  @Test
+  func aMarkerThatKeepsMovingStopsAfterThreeRefusedWrites() async throws {
+    let (reader, transport) = try reader(responses: [
+      match(atY: 100), moved(), match(atY: 140), moved(),
+      match(atY: 180), moved(), match(atY: 220), writtenAnswer(pid: 42),
+    ])
+    do {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions())
+      Issue.record("a continuously moving marker must not be pressed")
+    } catch UIAutomationError.elementMoved {
+    }
+    #expect(await transport.readCount == 3)
+    #expect(await transport.writeCount == 3)
   }
 }
 
