@@ -448,7 +448,7 @@ Every reader produces the same model, so a consumer can use one result regardles
 
 ### Finding elements
 
-An `AccessibilityElementQuery` names its element by a marker (a searchable key and value), by a point, or both. A tap can assert the value it expects to find before it acts. On axbridge, when a marker action is refused because the guest confirms the element moved and nothing was written, idb rereads the tree after 150 ms and tries again, at most three read-and-write attempts total. A target still moving after the third attempt fails; an unconfirmed write is never repeated. Every failure is a backend-neutral `UIAutomationError` that says whether retrying could help: a read that found nothing yet is worth polling, a broken reader is not. Polling and quiescence waits are built on that distinction.
+An `AccessibilityElementQuery` names its element by a marker (a searchable key and value), by a point, or both. A tap can assert the value it expects to find before it acts, and every failure is a backend-neutral `UIAutomationError` that says whether retrying could help: a read that found nothing yet is worth polling, a broken reader is not. Polling and quiescence waits are built on that distinction.
 
 ### Quiescence from inside the app
 

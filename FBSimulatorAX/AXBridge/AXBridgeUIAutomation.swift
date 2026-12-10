@@ -602,30 +602,24 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     )
   }
 
-  private static let movedWriteMaxAttempts = 3
-  private static let movedWriteRetryDelay: Duration = .milliseconds(150)
-
   /// A marker names an element; the point it resolves to is an inference from one tree read, and the
-  /// guest refuses the write when the element it hit no longer carries the asserted value. Only that
-  /// refusal proves nothing was written. Other write failures may have acted, so they are never retried.
+  /// guest refuses the write when the element it hit no longer carries the asserted value. Nothing is
+  /// written in that case, so the read can be taken again and the write sent once more — and only idb
+  /// holds the tree the marker resolved against, so no caller could do this instead.
   private func resolveAndWrite(
     _ kind: AXBridgeWriteRequest.Kind,
     for query: AccessibilityElementQuery,
     operation: String,
     callerAssertion: TapOptions.Assertion?
   ) async throws {
-    for attempt in 1...Self.movedWriteMaxAttempts {
-      do {
-        let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
-        try await write(kind, to: target, query: query)
-        return
-      } catch let error as UIAutomationError {
-        guard case .elementMoved = error, attempt < Self.movedWriteMaxAttempts else {
-          throw error
-        }
-        _ = simulator.logger.log("axbridge \(operation): the element moved before the write landed; re-reading the tree (\(attempt)/\(Self.movedWriteMaxAttempts - 1))")
-        try await Task.sleep(for: Self.movedWriteRetryDelay)
-      }
+    do {
+      let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
+      try await write(kind, to: target, query: query)
+    } catch UIAutomationError.elementMoved {
+      try Task.checkCancellation()
+      _ = simulator.logger.log("axbridge \(operation): the element moved before the write landed; re-reading the tree once")
+      let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
+      try await write(kind, to: target, query: query)
     }
   }
 
