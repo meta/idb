@@ -434,6 +434,33 @@ struct IdleSyncHostTests {
     }
   }
 
+  @Test("isConnected reflects whether a pid currently has a readable cached state")
+  func isConnectedTracksReadableState() async throws {
+    let host = IdleSyncHost(path: Self.socketPath(), idleTimeout: .milliseconds(50))
+    #expect(!host.isConnected(pid: 42))
+
+    let process = FakeIdleProcess(path: host.path, pid: 42)
+    process.set([])
+    defer { process.exit() }
+
+    do {
+      var events = try await Self.quiescence(of: 42, on: host)
+      #expect(try await events.next() == .state(.quiet, pid: 42))
+      #expect(host.isConnected(pid: 42))
+      #expect(!host.isConnected(pid: 99))
+    }
+
+    let garbled = GarbledIdleProcess(path: host.path, pid: 43)
+    defer { garbled.exit() }
+    do {
+      var events = try await Self.quiescence(of: 43, on: host)
+      _ = try? await events.next()
+    }
+    #expect(!host.isConnected(pid: 43))
+
+    try await Self.eventually { !host.isConnected(pid: 42) }
+  }
+
   @Test("A request is refused while another process holds the socket")
   func socketInUse() async throws {
     let path = Self.socketPath()

@@ -89,9 +89,10 @@ public extension UIAutomationBackend {
   }
 }
 
-/// Options for a `tap`: an optional hold duration and an optional pre-tap value assertion. Both default
-/// off, so `TapOptions()` is an instantaneous, unconditional tap and `tap(_ query)` covers the common
-/// case without constructing one.
+/// Options for a `tap`: an optional hold duration, an optional pre-tap value assertion, and whether to
+/// wait for UI quiescence if a marker target moves before the write lands. All default off, so
+/// `TapOptions()` is an instantaneous, unconditional tap and `tap(_ query)` covers the common case
+/// without constructing one.
 public struct TapOptions: Sendable, Equatable {
 
   /// A pre-tap value assertion: read `key` on the resolved element and tap only if it equals `value`,
@@ -111,10 +112,15 @@ public struct TapOptions: Sendable, Equatable {
   public var duration: TimeInterval?
   /// The pre-tap value assertion, or `nil` to tap unconditionally. See `Assertion`.
   public var assertion: Assertion?
+  /// When `true` on a `.marker` tap served by `.axBridge`, waits for the owning application to go quiet
+  /// before retrying a confirmed no-write `elementMoved` refusal. Unsupported backends and non-marker
+  /// targets reject it rather than ignoring it.
+  public var waitForSettle: Bool
 
-  public init(duration: TimeInterval? = nil, assertion: Assertion? = nil) {
+  public init(duration: TimeInterval? = nil, assertion: Assertion? = nil, waitForSettle: Bool = false) {
     self.duration = duration
     self.assertion = assertion
+    self.waitForSettle = waitForSettle
   }
 }
 
@@ -210,9 +216,12 @@ public protocol UIAutomation: Sendable {
   ) async throws
 
   /// Sets `value` on the element named by `query`. `.point`/`.marker` targets only.
+  /// When `waitForSettle` is `true` on a `.marker` target served by `.axBridge`, waits for UI
+  /// quiescence before retrying a confirmed no-write `elementMoved` refusal.
   func setValue(
     _ value: String,
-    for query: AccessibilityElementQuery
+    for query: AccessibilityElementQuery,
+    waitForSettle: Bool
   ) async throws
 
   /// Polls until the element named by a `.marker` query appears, or throws when `timeout` elapses.
@@ -224,9 +233,12 @@ public protocol UIAutomation: Sendable {
   ) async throws
 
   /// Scrolls the element named by `query` in `direction`.
+  /// When `waitForSettle` is `true` on a `.marker` target served by `.axBridge`, waits for UI
+  /// quiescence before retrying a confirmed no-write `elementMoved` refusal.
   func scroll(
     _ query: AccessibilityElementQuery,
-    direction: AccessibilityScrollDirection
+    direction: AccessibilityScrollDirection,
+    waitForSettle: Bool
   ) async throws
 
   /// The frame (in screen points) of the element named by `query`. A geometry-only read for callers
@@ -272,6 +284,16 @@ public extension UIAutomation {
   /// Taps the element named by `query` with no hold duration and no value assertion.
   func tap(_ query: AccessibilityElementQuery) async throws {
     try await tap(query, options: TapOptions())
+  }
+
+  /// Sets `value` on `query` without waiting for UI quiescence on moved markers.
+  func setValue(_ value: String, for query: AccessibilityElementQuery) async throws {
+    try await setValue(value, for: query, waitForSettle: false)
+  }
+
+  /// Scrolls `query` in `direction` without waiting for UI quiescence on moved markers.
+  func scroll(_ query: AccessibilityElementQuery, direction: AccessibilityScrollDirection) async throws {
+    try await scroll(query, direction: direction, waitForSettle: false)
   }
 
   /// Drags with the default phase durations and sampling interval.

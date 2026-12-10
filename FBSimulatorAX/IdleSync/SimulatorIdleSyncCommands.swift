@@ -64,6 +64,11 @@ public struct SimulatorIdleSyncCommands {
 
   let simulator: Simulator
 
+  /// Whether `pid` already has a readable Shimulator idle-sync state cached on this simulator.
+  func isConnected(pid: pid_t) -> Bool {
+    simulator.idleSyncHost.isConnected(pid: pid)
+  }
+
   /// Streams the quiescence of an application: `.application` names one by pid, and `.frontmost` measures the one
   /// armed application connected. The events are `UIAutomation.quiescence`'s, and the stream ends the same ways.
   ///

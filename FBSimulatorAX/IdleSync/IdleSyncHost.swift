@@ -63,6 +63,14 @@ final class IdleSyncHost: Sendable {
     self.idleTimeout = idleTimeout
   }
 
+  /// Whether an armed process with `pid` currently has a readable state cached on this host.
+  func isConnected(pid: pid_t) -> Bool {
+    state.withLockUnchecked { state in
+      if case .state = state.latest[pid] { return true }
+      return false
+    }
+  }
+
   /// Opens a stream: delivers every update from now on, and returns the latest state of each process connected now,
   /// so that an update about any other process is one about a process that connected since. The server serves until
   /// the last stream's updates end and `idleTimeout` passes.

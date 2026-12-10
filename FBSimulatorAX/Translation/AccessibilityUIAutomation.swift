@@ -108,6 +108,9 @@ final class AccessibilityUIAutomation: UIAutomation, @unchecked Sendable {
     guard options.duration == nil else {
       throw UIAutomationError.operationUnsupported(backend: backend, operation: "A tap with a hold duration")
     }
+    guard !options.waitForSettle else {
+      throw UIAutomationError.operationUnsupported(backend: backend, operation: "Waiting for settle")
+    }
     try await translatingBackendErrors(query) {
       let element = try await operations.resolveElement(for: query, clientType: AccessibilityRequestOptions.unconfiguredClientType)
       defer { element.close() }
@@ -149,7 +152,10 @@ final class AccessibilityUIAutomation: UIAutomation, @unchecked Sendable {
     }
   }
 
-  func setValue(_ value: String, for query: AccessibilityElementQuery) async throws {
+  func setValue(_ value: String, for query: AccessibilityElementQuery, waitForSettle: Bool = false) async throws {
+    guard !waitForSettle else {
+      throw UIAutomationError.operationUnsupported(backend: backend, operation: "Waiting for settle")
+    }
     try await translatingBackendErrors(query) {
       let element = try await operations.resolveElement(for: query, clientType: AccessibilityRequestOptions.unconfiguredClientType)
       defer { element.close() }
@@ -173,7 +179,10 @@ final class AccessibilityUIAutomation: UIAutomation, @unchecked Sendable {
     }
   }
 
-  func scroll(_ query: AccessibilityElementQuery, direction: AccessibilityScrollDirection) async throws {
+  func scroll(_ query: AccessibilityElementQuery, direction: AccessibilityScrollDirection, waitForSettle: Bool = false) async throws {
+    guard !waitForSettle else {
+      throw UIAutomationError.operationUnsupported(backend: backend, operation: "Waiting for settle")
+    }
     let query = try await scrollTarget(for: query, backend: backend)
     try await translatingBackendErrors(query) {
       let element = try await operations.resolveElement(for: query, clientType: AccessibilityRequestOptions.unconfiguredClientType)

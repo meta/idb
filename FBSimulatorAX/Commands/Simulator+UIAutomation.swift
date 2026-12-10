@@ -60,7 +60,13 @@ extension Simulator {
       return AXBridgeUIAutomation(
         simulator: self, transport: transport, persistence: persistence, frontmostMethod: frontmostMethod,
         automationMode: automationMode, displays: displays, selection: display,
-        runningApplications: { [self] in try await application.running() }
+        runningApplications: { [self] in try await application.running() },
+        shimulatorQuiescence: .init(
+          isConnected: { [self] pid in idleSync.isConnected(pid: pid) },
+          quiescence: { [self] query, parameters in
+            try await idleSync.quiescence(query, parameters: parameters)
+          }
+        )
       )
     }
   }

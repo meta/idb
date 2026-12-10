@@ -42,15 +42,32 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
   /// caller can select the positional `.centerPoint` or `.runningBoard`.
   private let frontmostMethod: AXBridgeFrontmostMethod
 
+  /// How a moved marker write asks Shimulator idle-sync for quiescence of the target app.
+  struct ShimulatorSettleSource: Sendable {
+    let isConnected: @Sendable (pid_t) -> Bool
+    let quiescence: @Sendable (AccessibilityElementQuery, QuiescenceParameters) async throws -> AsyncThrowingStream<QuiescenceEvent, any Error>
+  }
+
   /// The simulator's running apps by bundle ID, read only to name the app behind a failure's pid. Nil
   /// names none.
   private let runningApplications: (@Sendable () async throws -> [String: pid_t])?
+
+  /// In-app Shimulator quiescence source used when waiting for a moved marker target to settle. Nil
+  /// disables Shimulator probing (falling back to AXBridge quiescence alone).
+  private let shimulatorQuiescence: ShimulatorSettleSource?
+
+  /// Total budget spent waiting for quiescence across moved-element retries of a single marker write.
+  private let movedWriteSettleTimeout: Duration
 
   /// Off while idb itself will read again, so only a failure that reaches the caller lists the apps.
   @TaskLocal private static var namesFailedApplication = true
 
   /// `launchctl list` has no timeout of its own, and an unnamed failure beats a late one.
   private static let runningApplicationsTimeoutNanoseconds: UInt64 = 1_000_000_000
+
+  /// Exceeds Shimulator's 2 s continuous-animation cutoff plus its 100 ms idle debounce so repeating
+  /// spinners and display-link loops still settle before giving up.
+  static let defaultMovedWriteSettleTimeout: Duration = .seconds(3)
 
   init(
     simulator: Simulator,
@@ -60,10 +77,14 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     automationMode: Bool? = true,
     displays: (any DisplayCommands)? = nil,
     selection: DisplaySelection = .active,
-    runningApplications: (@Sendable () async throws -> [String: pid_t])? = nil
+    runningApplications: (@Sendable () async throws -> [String: pid_t])? = nil,
+    shimulatorQuiescence: ShimulatorSettleSource? = nil,
+    movedWriteSettleTimeout: Duration = AXBridgeUIAutomation.defaultMovedWriteSettleTimeout
   ) {
     self.routing = displays.map { .unresolved($0, selection) } ?? .unrouted
     self.runningApplications = runningApplications
+    self.shimulatorQuiescence = shimulatorQuiescence
+    self.movedWriteSettleTimeout = movedWriteSettleTimeout
     self.simulator = simulator
     self.transport = transport
     self.persistence = persistence
@@ -78,6 +99,8 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     self.frontmostMethod = reader.frontmostMethod
     self.requestedAutomationMode = reader.requestedAutomationMode
     self.runningApplications = reader.runningApplications
+    self.shimulatorQuiescence = reader.shimulatorQuiescence
+    self.movedWriteSettleTimeout = reader.movedWriteSettleTimeout
     self.routing = routing
   }
 
@@ -392,7 +415,10 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     if pid == nil, case let .unresolved(displays, selection) = routing {
       return try await frontmostQuiescence(displays: displays, selection: selection, parameters: parameters)
     }
-    return forwarding(try await quiescenceFrames(pid: pid, displayID: nil, parameters: parameters), pid: pid)
+    return forwarding(
+      try await quiescenceFrames(pid: pid, displayID: pid == nil ? display?.accessibilityID : nil, parameters: parameters),
+      pid: pid
+    )
   }
 
   private func quiescenceFrames(pid: pid_t?, displayID: UInt32?, parameters: QuiescenceParameters) async throws -> AsyncThrowingStream<BridgeAXAnswer, any Error> {
@@ -552,7 +578,10 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     guard options.duration == nil else {
       throw UIAutomationError.operationUnsupported(backend: backend, operation: "A tap with a hold duration")
     }
-    try await resolveAndWrite(.perform(.press), for: query, operation: "A tap", callerAssertion: options.assertion)
+    try validateWaitForSettle(options.waitForSettle, for: query)
+    try await resolveAndWrite(
+      .perform(.press), for: query, operation: "A tap", callerAssertion: options.assertion,
+      waitForSettle: options.waitForSettle)
   }
 
   func performCustomAction(named name: String, on query: AccessibilityElementQuery) async throws {
@@ -565,19 +594,32 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     )
   }
 
-  func setValue(_ value: String, for query: AccessibilityElementQuery) async throws {
+  func setValue(_ value: String, for query: AccessibilityElementQuery, waitForSettle: Bool = false) async throws {
     if needsDisplay {
-      return try await withDisplay { try await $0.setValue(value, for: query) }
+      return try await withDisplay { try await $0.setValue(value, for: query, waitForSettle: waitForSettle) }
     }
-    try await resolveAndWrite(.setValue(value), for: query, operation: "Setting a value", callerAssertion: nil)
+    try validateWaitForSettle(waitForSettle, for: query)
+    try await resolveAndWrite(
+      .setValue(value), for: query, operation: "Setting a value", callerAssertion: nil,
+      waitForSettle: waitForSettle)
   }
 
-  func scroll(_ query: AccessibilityElementQuery, direction: AccessibilityScrollDirection) async throws {
+  func scroll(_ query: AccessibilityElementQuery, direction: AccessibilityScrollDirection, waitForSettle: Bool = false) async throws {
     if needsDisplay {
-      return try await withDisplay { try await $0.scroll(query, direction: direction) }
+      return try await withDisplay { try await $0.scroll(query, direction: direction, waitForSettle: waitForSettle) }
     }
+    try validateWaitForSettle(waitForSettle, for: query)
     let scrolled = try await scrollTarget(for: query, backend: backend)
-    try await resolveAndWrite(.perform(Self.action(for: direction)), for: scrolled, operation: "Scroll", callerAssertion: nil)
+    try await resolveAndWrite(
+      .perform(Self.action(for: direction)), for: scrolled, operation: "Scroll", callerAssertion: nil,
+      waitForSettle: waitForSettle)
+  }
+
+  private func validateWaitForSettle(_ waitForSettle: Bool, for query: AccessibilityElementQuery) throws {
+    guard waitForSettle else { return }
+    guard case .marker = query else {
+      throw UIAutomationError.operationUnsupported(backend: backend, operation: "Waiting for settle on a non-marker target")
+    }
   }
 
   /// Synthesized over HID: a drag is a touch path, not an action on a single element, so the guest has
@@ -602,25 +644,237 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     )
   }
 
+  private static let movedWriteMaxAttempts = 3
+
+  /// Outcome of waiting for the owning app's UI to go quiet after a confirmed no-write refusal.
+  private enum SettleOutcome: Equatable {
+    /// The app reported `.quiet`; `observedBusy` is true when it reported `.busy` first.
+    case quiet(observedBusy: Bool)
+    /// The owning process exited before going quiet.
+    case targetExited
+    /// The settle deadline elapsed before the app reported `.quiet`.
+    case timedOut
+    /// Neither Shimulator nor AXBridge quiescence could measure the target.
+    case unavailable
+  }
+
+  private enum SettleEvent: Sendable {
+    case shimulator(QuiescenceEvent)
+    case shimulatorUnavailable
+    case axBridge(QuiescenceEvent)
+    case axBridgeUnavailable
+    case timedOut
+  }
+
   /// A marker names an element; the point it resolves to is an inference from one tree read, and the
-  /// guest refuses the write when the element it hit no longer carries the asserted value. Nothing is
-  /// written in that case, so the read can be taken again and the write sent once more — and only idb
-  /// holds the tree the marker resolved against, so no caller could do this instead.
+  /// guest refuses the write when the element it hit no longer carries the asserted value. Only that
+  /// refusal proves nothing was written. Other write failures may have acted, so they are never retried.
+  ///
+  /// By default (`waitForSettle == false`), re-reads the tree once immediately with no delay. When
+  /// `waitForSettle == true`, waits for the target app to go quiet (preferring Shimulator idle-sync and
+  /// falling back to AXBridge quiescence) rather than sleeping for a fixed delay.
   private func resolveAndWrite(
     _ kind: AXBridgeWriteRequest.Kind,
     for query: AccessibilityElementQuery,
     operation: String,
-    callerAssertion: TapOptions.Assertion?
+    callerAssertion: TapOptions.Assertion?,
+    waitForSettle: Bool
   ) async throws {
-    do {
-      let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
-      try await write(kind, to: target, query: query)
-    } catch UIAutomationError.elementMoved {
-      try Task.checkCancellation()
-      _ = simulator.logger.log("axbridge \(operation): the element moved before the write landed; re-reading the tree once")
-      let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
-      try await write(kind, to: target, query: query)
+    if !waitForSettle {
+      do {
+        let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
+        try await write(kind, to: target, query: query)
+      } catch UIAutomationError.elementMoved {
+        try Task.checkCancellation()
+        _ = simulator.logger.log("axbridge \(operation): the element moved before the write landed; re-reading the tree once")
+        let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
+        try await write(kind, to: target, query: query)
+      }
+      return
     }
+
+    var settleDeadline: ContinuousClock.Instant?
+    var previousPoint: CGPoint?
+    var previousSettleObservedBusy = true
+
+    for attempt in 1...Self.movedWriteMaxAttempts {
+      let target = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
+      do {
+        try await write(kind, to: target, query: query)
+        return
+      } catch let error as UIAutomationError {
+        guard case .elementMoved = error, attempt < Self.movedWriteMaxAttempts else {
+          throw error
+        }
+        try Task.checkCancellation()
+        // Start the settle budget on the first moved refusal so a slow initial tree read does not
+        // consume the time budgeted for waiting on quiescence.
+        let now = ContinuousClock.now
+        let deadline = settleDeadline ?? (now + movedWriteSettleTimeout)
+        settleDeadline = deadline
+        let remaining = now.duration(to: deadline)
+        guard remaining > .zero else {
+          throw error
+        }
+        _ = simulator.logger.log(
+          "axbridge \(operation): the element moved before the write landed; waiting for the UI to settle (\(attempt)/\(Self.movedWriteMaxAttempts - 1))"
+        )
+        switch try await waitForMovedElementToSettle(pid: target.pid, timeout: remaining) {
+        case let .quiet(observedBusy):
+          // Two consecutive already-quiet settles at the same point mean the element is not moving
+          // (for example, static occlusion); fail immediately rather than repeating the same write.
+          if !observedBusy, !previousSettleObservedBusy, previousPoint == target.point {
+            throw error
+          }
+          previousSettleObservedBusy = observedBusy
+          previousPoint = target.point
+        case .timedOut, .targetExited, .unavailable:
+          // One final read-and-write attempt without waiting again: handles a stationary control on
+          // an otherwise animating screen, a relaunched frontmost app, or a non-streaming transport.
+          try Task.checkCancellation()
+          let finalTarget = try await resolveWriteTarget(for: query, operation: operation, callerAssertion: callerAssertion)
+          try await write(kind, to: finalTarget, query: query)
+          return
+        }
+      }
+    }
+  }
+
+  /// Waits for `pid` (or the frontmost app when `pid` is nil) to become quiet within `timeout`.
+  ///
+  /// When the app is already connected to `IdleSyncHost`, only Shimulator is consulted. Otherwise
+  /// Shimulator and AXBridge quiescence run concurrently so unarmed processes (such as SpringBoard
+  /// alerts or apps launched without `IDB_IDLE_SYNC=1`) do not wait out Shimulator's connection
+  /// timeout; the first Shimulator event cancels AXBridge so Shimulator remains authoritative for
+  /// armed apps.
+  private func waitForMovedElementToSettle(
+    pid: pid_t?,
+    timeout: Duration
+  ) async throws -> SettleOutcome {
+    // AXBridge quiescence enables device-wide automation mode, so only consult it when this reader
+    // already asserts automation mode.
+    let canStreamAXBridge = requestedAutomationMode == true && transport is any AXBridgeStreamingTransport
+    let hasShimulator = shimulatorQuiescence != nil
+    guard hasShimulator || canStreamAXBridge else {
+      return .unavailable
+    }
+
+    let query: AccessibilityElementQuery = pid.map { .application(pid: $0) } ?? .frontmost
+    let shimulatorAlreadyConnected = pid.flatMap { shimulatorQuiescence?.isConnected($0) } ?? false
+
+    let (events, continuation) = AsyncStream<SettleEvent>.makeStream()
+
+    func startAXBridge() -> Task<Void, Never>? {
+      guard canStreamAXBridge else { return nil }
+      return Task {
+        do {
+          let stream = try await self.quiescence(query, parameters: QuiescenceParameters())
+          for try await event in stream {
+            continuation.yield(.axBridge(event))
+          }
+          continuation.yield(.axBridgeUnavailable)
+        } catch is CancellationError {
+          return
+        } catch {
+          continuation.yield(.axBridgeUnavailable)
+        }
+      }
+    }
+
+    let shimulatorTask: Task<Void, Never>? = shimulatorQuiescence.map { source in
+      Task {
+        do {
+          // The shim already requires 100 ms of stillness before reporting idle, and leaving
+          // `busyThreshold` nil shares any open stream's threshold instead of colliding with it.
+          let stream = try await source.quiescence(query, QuiescenceParameters(quietWindow: 0))
+          for try await event in stream {
+            continuation.yield(.shimulator(event))
+          }
+          continuation.yield(.shimulatorUnavailable)
+        } catch is CancellationError {
+          return
+        } catch {
+          continuation.yield(.shimulatorUnavailable)
+        }
+      }
+    }
+
+    var axBridgeTask: Task<Void, Never>? = shimulatorAlreadyConnected ? nil : startAXBridge()
+    let deadlineTask = Task {
+      try? await Task.sleep(for: timeout)
+      guard !Task.isCancelled else { return }
+      continuation.yield(.timedOut)
+    }
+
+    defer {
+      shimulatorTask?.cancel()
+      axBridgeTask?.cancel()
+      deadlineTask.cancel()
+      continuation.finish()
+    }
+
+    var shimulatorActive = false
+    var shimulatorObservedBusy = false
+    var axBridgeObservedBusy = false
+    var shimulatorDone = shimulatorTask == nil
+    var axBridgeDone = !canStreamAXBridge
+
+    for await event in events {
+      switch event {
+      case let .shimulator(quiescenceEvent):
+        if !shimulatorActive {
+          shimulatorActive = true
+          axBridgeTask?.cancel()
+        }
+        switch quiescenceEvent {
+        case .state(.quiet, _):
+          return .quiet(observedBusy: shimulatorObservedBusy)
+        case .state(.busy, _):
+          shimulatorObservedBusy = true
+        case .state(.settling, _), .touchesCompleted, .targetChanged:
+          break
+        case .targetExited:
+          return .targetExited
+        }
+
+      case .shimulatorUnavailable:
+        shimulatorDone = true
+        if shimulatorActive {
+          return .unavailable
+        }
+        if axBridgeTask == nil, !axBridgeDone {
+          axBridgeTask = startAXBridge()
+        }
+        if axBridgeDone {
+          return .unavailable
+        }
+
+      case let .axBridge(quiescenceEvent):
+        guard !shimulatorActive else { continue }
+        switch quiescenceEvent {
+        case .state(.quiet, _):
+          return .quiet(observedBusy: axBridgeObservedBusy)
+        case .state(.busy, _):
+          axBridgeObservedBusy = true
+        case .state(.settling, _), .touchesCompleted, .targetChanged:
+          break
+        case .targetExited:
+          return .targetExited
+        }
+
+      case .axBridgeUnavailable:
+        axBridgeDone = true
+        if shimulatorDone {
+          return .unavailable
+        }
+
+      case .timedOut:
+        return .timedOut
+      }
+    }
+
+    try Task.checkCancellation()
+    return .unavailable
   }
 
   private func resolveWriteTarget(

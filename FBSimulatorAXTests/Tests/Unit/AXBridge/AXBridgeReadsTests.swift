@@ -11,7 +11,9 @@ import FBSimulatorBridgeProtocol
 @testable import FBSimulatorControl
 @testable import FBSimulatorServices
 import Foundation
+import Testing
 import XCTest
+import os
 
 /// Coverage for the axbridge read path that does not require a live simulator.
 final class AXBridgeReadsTests: XCTestCase {
@@ -1129,10 +1131,11 @@ final class AXBridgeReadsTests: XCTestCase {
     XCTAssertEqual(writes, 2)
   }
 
-  func testMarkerTapBoundsMovedElementAttempts() async throws {
+  func testMarkerTapBoundsMovedElementAttemptsWithoutQuiescence() async throws {
     let (reader, transport) = try nativeWaitReader(responses: [
       tapMatchingEnvelope(), waitErrorEnvelope("assertion_failed"),
       tapMatchingEnvelope(), waitErrorEnvelope("assertion_failed"),
+      tapMatchingEnvelope(), writtenAnswer(pid: 42),
     ])
     do {
       try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions())
@@ -3059,11 +3062,11 @@ private final class StubAXBridgeTreeReader: AXBridgeTreeReader, @unchecked Senda
 
   func tap(_ query: AccessibilityElementQuery, options: TapOptions) async throws {}
 
-  func setValue(_ value: String, for query: AccessibilityElementQuery) async throws {}
+  func setValue(_ value: String, for query: AccessibilityElementQuery, waitForSettle: Bool) async throws {}
 
   func wait(_ query: AccessibilityElementQuery, timeout: TimeInterval, pollInterval: TimeInterval) async throws {}
 
-  func scroll(_ query: AccessibilityElementQuery, direction: AccessibilityScrollDirection) async throws {}
+  func scroll(_ query: AccessibilityElementQuery, direction: AccessibilityScrollDirection, waitForSettle: Bool) async throws {}
 
   func frame(_ query: AccessibilityElementQuery) async throws -> CGRect { .zero }
 
@@ -3092,6 +3095,614 @@ final class AXKeySetTests: XCTestCase {
   func testEverythingIncludesTheKeysThatCostExtraGuestWork() {
     XCTAssertTrue(AXKeys.everything.contains(.interactable))
     XCTAssertTrue(AXKeys.everything.contains(.occludedBy))
+  }
+}
+
+@Suite
+struct AXBridgeMovedMarkerTapTests {
+  private func match(atY y: Int) throws -> Data {
+    try treeAnswer(
+      [
+        AXWire.Node.label.rawValue: "General",
+        AXWire.Node.frame.rawValue: CGRectCreateDictionaryRepresentation(
+          CGRect(x: 10, y: y, width: 100, height: 44)),
+      ], pid: 42)
+  }
+
+  private func moved() throws -> Data {
+    try failureAnswer("the element at the point changed", kind: "assertion_failed", pid: 42)
+  }
+
+  private func quiescenceFrame(
+    _ state: BridgeAXQuiescenceEvent.State,
+    signals: [BridgeAXQuiescenceEvent.Signal] = [],
+    pid: pid_t = 42
+  ) throws -> BridgeAXAnswer {
+    .quiescence(.state(state, busySignals: signals, pid: pid))
+  }
+
+  private func streamingReader(
+    responses: [Data],
+    axBridgeStreams: [ControlledAnswerStream] = [],
+    shimulator: ScriptedShimulatorSettle? = nil,
+    settleTimeout: Duration = .seconds(3)
+  ) -> (AXBridgeUIAutomation, StubAXBridgeStreamingWriteTransport) {
+    let transport = StubAXBridgeStreamingWriteTransport(responses: responses, streams: axBridgeStreams)
+    let reader = AXBridgeUIAutomation(
+      simulator: SimulatorTestSupport.testableSimulator(withDevice: AXBridgeWaitDevice()),
+      transport: transport,
+      persistence: .exclusive,
+      shimulatorQuiescence: shimulator?.source,
+      movedWriteSettleTimeout: settleTimeout)
+    return (reader, transport)
+  }
+
+  @Test
+  func aDefaultTapNeverConsultsQuiescenceOnMovedElement() async throws {
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [])
+    let axBridgeStream = ControlledAnswerStream()
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42)],
+      axBridgeStreams: [axBridgeStream],
+      shimulator: shimulator)
+    try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions())
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+    #expect(await transport.streamCount == 0)
+    #expect(await shimulator.openCount == 0)
+  }
+
+  @Test
+  func aCalmTapNeverConsultsQuiescence() async throws {
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [])
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), writtenAnswer(pid: 42)],
+      shimulator: shimulator)
+    try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    #expect(await transport.readCount == 1)
+    #expect(await transport.writeCount == 1)
+    #expect(await transport.streamCount == 0)
+    #expect(await shimulator.openCount == 0)
+  }
+
+  @Test
+  func aMarkerWaitsForShimulatorQuiescenceBeforeRetrying() async throws {
+    let settleStream = ControlledQuiescenceStream()
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [settleStream])
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42)],
+      shimulator: shimulator)
+
+    let tapTask = Task {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    }
+    await settleStream.waitUntilOpened()
+    settleStream.yield(.state(.busy([.animationsInactive]), pid: 42))
+    await Task.yield()
+    #expect(await transport.readCount == 1, "must not re-read while Shimulator reports busy")
+    #expect(await transport.writeCount == 1)
+
+    settleStream.yield(.state(.quiet, pid: 42))
+    try await tapTask.value
+
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+    #expect(await transport.streamCount == 0, "connected Shimulator skips opening a redundant AXBridge stream")
+    let requests = await shimulator.requests
+    #expect(requests.count == 1)
+    #expect(requests.first?.0 == .application(pid: 42))
+    #expect(requests.first?.1 == QuiescenceParameters(quietWindow: 0))
+    let writeY = await transport.writeYs
+    #expect(writeY == [122, 202])
+  }
+
+  @Test
+  func aColdShimulatorConnectionCancelsAXBridgeAndStaysAuthoritative() async throws {
+    let shimulatorStream = ControlledQuiescenceStream()
+    let axBridgeStream = ControlledAnswerStream()
+    let shimulator = ScriptedShimulatorSettle(connected: false, streams: [shimulatorStream])
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42)],
+      axBridgeStreams: [axBridgeStream],
+      shimulator: shimulator)
+
+    let tapTask = Task {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    }
+    await shimulatorStream.waitUntilOpened()
+    await axBridgeStream.waitUntilOpened()
+
+    // Shimulator connects and reports scrolling; AXBridge is cancelled and cannot cut the wait short.
+    shimulatorStream.yield(.state(.busy([.scrollIdle]), pid: 42))
+    await axBridgeStream.waitUntilTerminated()
+    axBridgeStream.yield(try quiescenceFrame(.quiet))
+    await Task.yield()
+    #expect(await transport.readCount == 1, "AXBridge quiet must be ignored once Shimulator claimed ownership")
+
+    shimulatorStream.yield(.state(.quiet, pid: 42))
+    try await tapTask.value
+
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+  }
+
+  @Test
+  func anUnarmedAppFallsBackToAXBridgeWithoutWaitingForShimulator() async throws {
+    let hangingShimulator = ControlledQuiescenceStream()
+    let axBridgeStream = ControlledAnswerStream()
+    let shimulator = ScriptedShimulatorSettle(connected: false, streams: [hangingShimulator])
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42)],
+      axBridgeStreams: [axBridgeStream],
+      shimulator: shimulator)
+
+    let tapTask = Task {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    }
+    await hangingShimulator.waitUntilOpened()
+    await axBridgeStream.waitUntilOpened()
+
+    axBridgeStream.yield(try quiescenceFrame(.busy, signals: [.animationsInactive]))
+    await Task.yield()
+    #expect(await transport.readCount == 1)
+
+    axBridgeStream.yield(try quiescenceFrame(.quiet))
+    try await tapTask.value
+
+    await hangingShimulator.waitUntilTerminated()
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+    #expect(await transport.streamCount == 1)
+  }
+
+  @Test
+  func aConnectedShimulatorErrorBeforeFirstEventFallsBackToAXBridge() async throws {
+    let failingShimulator = ControlledQuiescenceStream()
+    let axBridgeStream = ControlledAnswerStream()
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [failingShimulator])
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42)],
+      axBridgeStreams: [axBridgeStream],
+      shimulator: shimulator)
+
+    let tapTask = Task {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    }
+    await failingShimulator.waitUntilOpened()
+    #expect(await transport.streamCount == 0)
+
+    failingShimulator.finish(throwing: IdleSyncError.notConnected(pid: 42, path: "/tmp/test", waited: 1))
+    await axBridgeStream.waitUntilOpened()
+    axBridgeStream.yield(try quiescenceFrame(.quiet))
+    try await tapTask.value
+
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+    #expect(await transport.streamCount == 1)
+  }
+
+  @Test
+  func aMarkerThatMovesTwiceAcrossTwoQuiescenceCyclesIsPressedAtItsSettledPosition() async throws {
+    let firstSettle = ControlledQuiescenceStream(initialEvents: [.state(.busy([.animationsInactive]), pid: 42), .state(.quiet, pid: 42)])
+    let secondSettle = ControlledQuiescenceStream(initialEvents: [.state(.busy([.scrollIdle]), pid: 42), .state(.quiet, pid: 42)])
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [firstSettle, secondSettle])
+    let (reader, transport) = try streamingReader(
+      responses: [
+        match(atY: 100), moved(), match(atY: 140), moved(),
+        match(atY: 180), writtenAnswer(pid: 42),
+      ],
+      shimulator: shimulator)
+    try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    #expect(await transport.readCount == 3)
+    #expect(await transport.writeCount == 3)
+    #expect(await transport.writeYs == [122, 162, 202])
+  }
+
+  @Test
+  func aMarkerThatKeepsMovingStopsAfterThreeRefusedWrites() async throws {
+    let firstSettle = ControlledQuiescenceStream(initialEvents: [.state(.busy([.animationsInactive]), pid: 42), .state(.quiet, pid: 42)])
+    let secondSettle = ControlledQuiescenceStream(initialEvents: [.state(.busy([.animationsInactive]), pid: 42), .state(.quiet, pid: 42)])
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [firstSettle, secondSettle])
+    let (reader, transport) = try streamingReader(
+      responses: [
+        match(atY: 100), moved(), match(atY: 140), moved(),
+        match(atY: 180), moved(), match(atY: 220), writtenAnswer(pid: 42),
+      ],
+      shimulator: shimulator)
+    do {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+      Issue.record("a continuously moving marker must not be pressed")
+    } catch UIAutomationError.elementMoved {
+    }
+    #expect(await transport.readCount == 3)
+    #expect(await transport.writeCount == 3)
+  }
+
+  @Test
+  func aStaticElementOnAnAlreadyQuietAppStopsAfterTwoAttempts() async throws {
+    let firstSettle = ControlledQuiescenceStream(initialEvents: [.state(.quiet, pid: 42)])
+    let secondSettle = ControlledQuiescenceStream(initialEvents: [.state(.quiet, pid: 42)])
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [firstSettle, secondSettle])
+    let (reader, transport) = try streamingReader(
+      responses: [
+        match(atY: 100), moved(), match(atY: 100), moved(),
+        match(atY: 100), writtenAnswer(pid: 42),
+      ],
+      shimulator: shimulator)
+    do {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+      Issue.record("a static mismatched element must fail without a third identical write")
+    } catch UIAutomationError.elementMoved {
+    }
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+  }
+
+  @Test
+  func aContinuouslyBusyAppMakesOneFinalAttemptWhenSettleBudgetExpires() async throws {
+    let busyStream = ControlledQuiescenceStream(initialEvents: [.state(.busy([.animationsInactive]), pid: 42)])
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [busyStream])
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42)],
+      shimulator: shimulator,
+      settleTimeout: .milliseconds(200))
+    try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    await busyStream.waitUntilTerminated()
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+    #expect(await shimulator.openCount == 1)
+  }
+
+  @Test
+  func cancellingDuringQuiescencePropagatesWithoutRetrying() async throws {
+    let busyStream = ControlledQuiescenceStream()
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [busyStream])
+    let (reader, transport) = try streamingReader(
+      responses: [match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42)],
+      shimulator: shimulator)
+
+    let tapTask = Task {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    }
+    await busyStream.waitUntilOpened()
+    busyStream.yield(.state(.busy([.animationsInactive]), pid: 42))
+    tapTask.cancel()
+
+    do {
+      try await tapTask.value
+      Issue.record("cancelling while settling must throw CancellationError")
+    } catch is CancellationError {
+    }
+    await busyStream.waitUntilTerminated()
+    #expect(await transport.readCount == 1)
+    #expect(await transport.writeCount == 1)
+  }
+
+  @Test
+  func aReaderWithoutAutomationModeNeverOpensAXBridgeQuiescence() async throws {
+    let axBridgeStream = ControlledAnswerStream()
+    let transport = StubAXBridgeStreamingWriteTransport(
+      responses: [try match(atY: 100), try moved(), try match(atY: 180), try writtenAnswer(pid: 42)],
+      streams: [axBridgeStream])
+    let reader = AXBridgeUIAutomation(
+      simulator: SimulatorTestSupport.testableSimulator(withDevice: AXBridgeWaitDevice()),
+      transport: transport,
+      persistence: .exclusive,
+      automationMode: false)
+    try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+    #expect(await transport.streamCount == 0, "must not open AXBridge quiescence when automation mode is disabled")
+    #expect(await transport.readCount == 2)
+    #expect(await transport.writeCount == 2)
+  }
+
+  @Test
+  func anUnconfirmedWriteFailureIsNeverRetried() async throws {
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [])
+    let (reader, transport) = try streamingReader(
+      responses: [
+        match(atY: 100),
+        failureAnswer("pid 42 did not respond to the write before it timed out", kind: "application_not_responding", pid: 42),
+      ],
+      shimulator: shimulator)
+    do {
+      try await reader.tap(.marker(value: "General", key: .label, depth: 10), options: TapOptions(waitForSettle: true))
+      Issue.record("an unconfirmed write must fail without retrying")
+    } catch UIAutomationError.writeUnconfirmed {
+    }
+    #expect(await transport.readCount == 1)
+    #expect(await transport.writeCount == 1)
+    #expect(await shimulator.openCount == 0)
+  }
+
+  @Test
+  func waitForSettleSupportsScrollAndSetValue() async throws {
+    let scrollSettle = ControlledQuiescenceStream(initialEvents: [.state(.busy([.scrollIdle]), pid: 42), .state(.quiet, pid: 42)])
+    let setValueSettle = ControlledQuiescenceStream(initialEvents: [.state(.busy([.animationsInactive]), pid: 42), .state(.quiet, pid: 42)])
+    let shimulator = ScriptedShimulatorSettle(connected: true, streams: [scrollSettle, setValueSettle])
+    let (reader, transport) = try streamingReader(
+      responses: [
+        match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42),
+        match(atY: 100), moved(), match(atY: 180), writtenAnswer(pid: 42),
+      ],
+      shimulator: shimulator)
+    try await reader.scroll(.marker(value: "General", key: .label, depth: 10), direction: .down, waitForSettle: true)
+    try await reader.setValue("hello", for: .marker(value: "General", key: .label, depth: 10), waitForSettle: true)
+    #expect(await shimulator.openCount == 2)
+    #expect(await transport.writeCount == 4)
+  }
+
+  @Test
+  func waitForSettleRejectsNonMarkerTargets() async throws {
+    let (reader, transport) = streamingReader(responses: [])
+    do {
+      try await reader.tap(.point(CGPoint(x: 10, y: 20)), options: TapOptions(waitForSettle: true))
+      Issue.record("point tap must reject waitForSettle")
+    } catch UIAutomationError.operationUnsupported {
+    }
+    do {
+      try await reader.setValue("x", for: .point(CGPoint(x: 10, y: 20)), waitForSettle: true)
+      Issue.record("point setValue must reject waitForSettle")
+    } catch UIAutomationError.operationUnsupported {
+    }
+    do {
+      try await reader.scroll(.frontmost, direction: .down, waitForSettle: true)
+      Issue.record("frontmost scroll must reject waitForSettle")
+    } catch UIAutomationError.operationUnsupported {
+    }
+    #expect(await transport.readCount == 0)
+    #expect(await transport.writeCount == 0)
+  }
+
+  @Test
+  func hostAccessibilityBackendRejectsWaitForSettle() async throws {
+    let simulator = SimulatorTestSupport.testableSimulator(withDevice: AXBridgeWaitDevice())
+    let automation = try simulator.uiAutomation(backend: .accessibility)
+    let marker = AccessibilityElementQuery.marker(value: "General", key: .label, depth: 10)
+    do {
+      try await automation.tap(marker, options: TapOptions(waitForSettle: true))
+      Issue.record("host accessibility tap must reject waitForSettle")
+    } catch UIAutomationError.operationUnsupported {
+    }
+    do {
+      try await automation.setValue("x", for: marker, waitForSettle: true)
+      Issue.record("host accessibility setValue must reject waitForSettle")
+    } catch UIAutomationError.operationUnsupported {
+    }
+    do {
+      try await automation.scroll(marker, direction: .down, waitForSettle: true)
+      Issue.record("host accessibility scroll must reject waitForSettle")
+    } catch UIAutomationError.operationUnsupported {
+    }
+  }
+}
+
+private final class ControlledQuiescenceStream: Sendable {
+  private struct State {
+    var continuation: AsyncThrowingStream<QuiescenceEvent, any Error>.Continuation?
+    var pending: [QuiescenceEvent]
+    var opened = false
+    var terminated = false
+    var openWaiters: [CheckedContinuation<Void, Never>] = []
+    var terminationWaiters: [CheckedContinuation<Void, Never>] = []
+  }
+
+  private let state: OSAllocatedUnfairLock<State>
+
+  init(initialEvents: [QuiescenceEvent] = []) {
+    self.state = OSAllocatedUnfairLock(uncheckedState: State(pending: initialEvents))
+  }
+
+  func makeStream() -> AsyncThrowingStream<QuiescenceEvent, any Error> {
+    AsyncThrowingStream { continuation in
+      let (buffered, waiters) = state.withLockUnchecked { state -> ([QuiescenceEvent], [CheckedContinuation<Void, Never>]) in
+        state.continuation = continuation
+        state.opened = true
+        let buffered = state.pending
+        state.pending = []
+        let waiters = state.openWaiters
+        state.openWaiters = []
+        return (buffered, waiters)
+      }
+      for event in buffered {
+        continuation.yield(event)
+      }
+      for waiter in waiters {
+        waiter.resume()
+      }
+      continuation.onTermination = { [weak self] _ in
+        guard let self else { return }
+        let waiters = self.state.withLockUnchecked { state -> [CheckedContinuation<Void, Never>] in
+          state.terminated = true
+          let waiters = state.terminationWaiters
+          state.terminationWaiters = []
+          return waiters
+        }
+        for waiter in waiters {
+          waiter.resume()
+        }
+      }
+    }
+  }
+
+  func yield(_ event: QuiescenceEvent) {
+    let target = state.withLockUnchecked { state -> AsyncThrowingStream<QuiescenceEvent, any Error>.Continuation? in
+      guard let continuation = state.continuation else {
+        state.pending.append(event)
+        return nil
+      }
+      return continuation
+    }
+    target?.yield(event)
+  }
+
+  func finish(throwing error: any Error) {
+    let target = state.withLockUnchecked { $0.continuation }
+    target?.finish(throwing: error)
+  }
+
+  func waitUntilOpened() async {
+    await withCheckedContinuation { waiter in
+      let alreadyOpened = state.withLockUnchecked { state -> Bool in
+        if state.opened { return true }
+        state.openWaiters.append(waiter)
+        return false
+      }
+      if alreadyOpened { waiter.resume() }
+    }
+  }
+
+  func waitUntilTerminated() async {
+    await withCheckedContinuation { waiter in
+      let alreadyTerminated = state.withLockUnchecked { state -> Bool in
+        if state.terminated { return true }
+        state.terminationWaiters.append(waiter)
+        return false
+      }
+      if alreadyTerminated { waiter.resume() }
+    }
+  }
+}
+
+private final class ControlledAnswerStream: Sendable {
+  private struct State {
+    var continuation: AsyncThrowingStream<BridgeAXAnswer, any Error>.Continuation?
+    var opened = false
+    var terminated = false
+    var openWaiters: [CheckedContinuation<Void, Never>] = []
+    var terminationWaiters: [CheckedContinuation<Void, Never>] = []
+  }
+
+  private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+  func makeStream() -> AsyncThrowingStream<BridgeAXAnswer, any Error> {
+    AsyncThrowingStream { continuation in
+      let waiters = state.withLockUnchecked { state -> [CheckedContinuation<Void, Never>] in
+        state.continuation = continuation
+        state.opened = true
+        let waiters = state.openWaiters
+        state.openWaiters = []
+        return waiters
+      }
+      for waiter in waiters {
+        waiter.resume()
+      }
+      continuation.onTermination = { [weak self] _ in
+        guard let self else { return }
+        let waiters = self.state.withLockUnchecked { state -> [CheckedContinuation<Void, Never>] in
+          state.terminated = true
+          let waiters = state.terminationWaiters
+          state.terminationWaiters = []
+          return waiters
+        }
+        for waiter in waiters {
+          waiter.resume()
+        }
+      }
+    }
+  }
+
+  func yield(_ answer: BridgeAXAnswer) {
+    let target = state.withLockUnchecked { $0.continuation }
+    target?.yield(answer)
+  }
+
+  func waitUntilOpened() async {
+    await withCheckedContinuation { waiter in
+      let alreadyOpened = state.withLockUnchecked { state -> Bool in
+        if state.opened { return true }
+        state.openWaiters.append(waiter)
+        return false
+      }
+      if alreadyOpened { waiter.resume() }
+    }
+  }
+
+  func waitUntilTerminated() async {
+    await withCheckedContinuation { waiter in
+      let alreadyTerminated = state.withLockUnchecked { state -> Bool in
+        if state.terminated { return true }
+        state.terminationWaiters.append(waiter)
+        return false
+      }
+      if alreadyTerminated { waiter.resume() }
+    }
+  }
+}
+
+private actor ScriptedShimulatorSettle {
+  private let connected: Bool
+  private var streams: [ControlledQuiescenceStream]
+  private(set) var openCount = 0
+  private(set) var requests: [(AccessibilityElementQuery, QuiescenceParameters)] = []
+
+  init(connected: Bool, streams: [ControlledQuiescenceStream]) {
+    self.connected = connected
+    self.streams = streams
+  }
+
+  nonisolated var source: AXBridgeUIAutomation.ShimulatorSettleSource {
+    let connected = self.connected
+    return .init(
+      isConnected: { _ in connected },
+      quiescence: { [self] query, parameters in
+        await self.open(query: query, parameters: parameters)
+      }
+    )
+  }
+
+  private func open(
+    query: AccessibilityElementQuery,
+    parameters: QuiescenceParameters
+  ) -> AsyncThrowingStream<QuiescenceEvent, any Error> {
+    openCount += 1
+    requests.append((query, parameters))
+    guard !streams.isEmpty else {
+      return AsyncThrowingStream { $0.finish() }
+    }
+    return streams.removeFirst().makeStream()
+  }
+}
+
+private actor StubAXBridgeStreamingWriteTransport: AXBridgeStreamingTransport {
+  private var responses: [Data]
+  private var streams: [ControlledAnswerStream]
+  private(set) var readCount = 0
+  private(set) var writeCount = 0
+  private(set) var streamCount = 0
+  private(set) var requests: [AXBridgeRequest] = []
+
+  var writeYs: [Double] {
+    requests.compactMap { request -> Double? in
+      guard case let .write(write) = request else { return nil }
+      return write.y
+    }
+  }
+
+  init(responses: [Data], streams: [ControlledAnswerStream]) {
+    self.responses = responses
+    self.streams = streams
+  }
+
+  func send(_ request: AXBridgeRequest) async throws -> AXBridgeReply {
+    if case .write = request {
+      writeCount += 1
+    } else {
+      readCount += 1
+    }
+    requests.append(request)
+    guard !responses.isEmpty else {
+      throw AXBridgeError.bridgeUnavailable
+    }
+    return try AXBridgeReply(answer: responses.removeFirst(), for: request)
+  }
+
+  func stream(_ request: AXBridgeRequest) async throws -> AsyncThrowingStream<BridgeAXAnswer, any Error> {
+    streamCount += 1
+    requests.append(request)
+    guard !streams.isEmpty else {
+      return AsyncThrowingStream { $0.finish() }
+    }
+    return streams.removeFirst().makeStream()
   }
 }
 

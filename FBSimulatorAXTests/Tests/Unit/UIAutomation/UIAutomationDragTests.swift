@@ -77,7 +77,7 @@ private final class RecordingUIAutomation: UIAutomation, @unchecked Sendable {
     throw NotUnderTest()
   }
 
-  func setValue(_ value: String, for query: AccessibilityElementQuery) async throws {
+  func setValue(_ value: String, for query: AccessibilityElementQuery, waitForSettle: Bool) async throws {
     throw NotUnderTest()
   }
 
@@ -91,7 +91,8 @@ private final class RecordingUIAutomation: UIAutomation, @unchecked Sendable {
 
   func scroll(
     _ query: AccessibilityElementQuery,
-    direction: AccessibilityScrollDirection
+    direction: AccessibilityScrollDirection,
+    waitForSettle: Bool
   ) async throws {
     throw NotUnderTest()
   }
