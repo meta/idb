@@ -98,12 +98,14 @@ setuptools.setup(
     # This test directory is a namespace package, unlike the other test suites.
     packages=setuptools.find_packages(exclude=("idb.fb", "idb.fb.*"))
     + ["idb.grpc.tests"],
+    package_data={"idb": ["py.typed"]},
     data_files=[("proto", ["proto/idb.proto"]), ("", ["protoc_compiler_template.py"])],
     license="MIT",
     classifiers=[
         "Programming Language :: Python :: 3.10",
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
+        "Typing :: Typed",
     ],
     install_requires=[
         "aiofiles",
