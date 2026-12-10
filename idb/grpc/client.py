@@ -871,6 +871,7 @@ class Client(ClientBase):
         expected_key: AccessibilitySearchableKey = AccessibilitySearchableKey.LABEL,
         ignore_case: bool = False,
         backend: AccessibilityBackend | None = None,
+        wait_for_settle: bool = False,
     ) -> None:
         request = AccessibilityActionRequest(
             tap=AccessibilityActionRequest.Tap(
@@ -889,6 +890,7 @@ class Client(ClientBase):
         request.ignore_case = ignore_case
         if backend is not None:
             request.backend = backend.value
+        request.wait_for_settle = wait_for_settle
         await self.stub.accessibility_action(request)
 
     @log_and_handle_exceptions("accessibility_scroll")
@@ -898,6 +900,7 @@ class Client(ClientBase):
         direction: AccessibilityScrollDirection,
         ignore_case: bool = False,
         backend: AccessibilityBackend | None = None,
+        wait_for_settle: bool = False,
     ) -> None:
         request = AccessibilityActionRequest(
             scroll=AccessibilityActionRequest.Scroll(direction=direction.value),
@@ -912,6 +915,7 @@ class Client(ClientBase):
         request.ignore_case = ignore_case
         if backend is not None:
             request.backend = backend.value
+        request.wait_for_settle = wait_for_settle
         await self.stub.accessibility_action(request)
 
     @log_and_handle_exceptions("accessibility_set_value")
@@ -921,6 +925,7 @@ class Client(ClientBase):
         value: str,
         ignore_case: bool = False,
         backend: AccessibilityBackend | None = None,
+        wait_for_settle: bool = False,
     ) -> None:
         request = AccessibilityActionRequest(
             set_value=AccessibilityActionRequest.SetValue(value=value),
@@ -935,6 +940,7 @@ class Client(ClientBase):
         request.ignore_case = ignore_case
         if backend is not None:
             request.backend = backend.value
+        request.wait_for_settle = wait_for_settle
         await self.stub.accessibility_action(request)
 
     @log_and_handle_exceptions("accessibility_drag")

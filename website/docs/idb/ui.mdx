@@ -216,6 +216,8 @@ idb ui tap com.apple.settings.general --match-key AXUniqueId --expected-value Ge
 
 Because the guard has to read the element before acting, passing `--expected-value` moves even a coordinate tap onto the accessibility path.
 
+`--wait-for-settle` (marker taps on `axbridge` only) asks the companion to wait for the owning app's UI to go quiet before re-reading and retrying if the element moves before the press lands, preferring Shimulator idle-sync (`IDB_IDLE_SYNC=1`) and falling back to `axbridge` quiescence within a 3 s budget. `ui scroll` and `ui set-value` accept `--wait-for-settle` on marker targets as well.
+
 ### `idb ui scroll DIRECTION [TARGET]`
 
 Scrolls an element, or the frontmost application when no target is given.

@@ -564,3 +564,24 @@ class AccessibilityActionBackendTests(TestCase):
         self.assertEqual(
             self.sent_request().backend, AccessibilityInfoRequest.BACKEND_UNSPECIFIED
         )
+        self.assertFalse(self.sent_request().wait_for_settle)
+
+    async def test_wait_for_settle_is_forwarded_for_marker_write_actions(self) -> None:
+        await self.client.accessibility_tap(
+            AccessibilityMarker("Submit"), wait_for_settle=True
+        )
+        self.assertTrue(self.sent_request().wait_for_settle)
+
+        await self.client.accessibility_scroll(
+            AccessibilityMarker("List"),
+            AccessibilityScrollDirection.DOWN,
+            wait_for_settle=True,
+        )
+        self.assertTrue(self.sent_request().wait_for_settle)
+
+        await self.client.accessibility_set_value(
+            AccessibilityMarker("Field"),
+            "hello",
+            wait_for_settle=True,
+        )
+        self.assertTrue(self.sent_request().wait_for_settle)

@@ -1416,6 +1416,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.VALUE,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_tap_ax_point(self) -> None:
@@ -1427,6 +1428,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=False,
             backend=AccessibilityBackend.AX,
+            wait_for_settle=False,
         )
 
     async def _failing_tap(self, *argv: str) -> tuple[int, str]:
@@ -1495,6 +1497,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_tap_marker_with_ignore_case(self) -> None:
@@ -1510,7 +1513,36 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=True,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
+
+    async def test_tap_marker_with_wait_for_settle(self) -> None:
+        self.client_mock.accessibility_tap = AsyncMock(return_value=[])
+        await cli_main(cmd_input=["ui", "tap", "Login", "--wait-for-settle"])
+        self.client_mock.accessibility_tap.assert_called_once_with(
+            target=AccessibilityMarker(
+                value="Login",
+                match_key=AccessibilitySearchableKey.LABEL,
+                depth=10,
+            ),
+            expected_value=None,
+            expected_key=AccessibilitySearchableKey.LABEL,
+            ignore_case=False,
+            backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=True,
+        )
+
+    async def test_tap_coordinate_rejects_wait_for_settle(self) -> None:
+        self.client_mock.tap = AsyncMock(return_value=[])
+        self.client_mock.accessibility_tap = AsyncMock(return_value=[])
+        for cmd in (
+            ["ui", "tap", "10", "20", "--wait-for-settle"],
+            ["ui", "tap", "10", "20", "--api", "axbridge", "--wait-for-settle"],
+        ):
+            exit_code = await cli_main(cmd_input=cmd)
+            self.assertEqual(exit_code, 1)
+        self.client_mock.tap.assert_not_called()
+        self.client_mock.accessibility_tap.assert_not_called()
 
     async def test_tap_marker_expected_value(self) -> None:
         self.client_mock.accessibility_tap = AsyncMock(return_value=[])
@@ -1535,6 +1567,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.VALUE,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_tap_marker_on_the_guest_backend(self) -> None:
@@ -1550,6 +1583,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_tap_marker_on_the_host_backend(self) -> None:
@@ -1567,6 +1601,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=False,
             backend=AccessibilityBackend.AX,
+            wait_for_settle=False,
         )
 
     async def test_tap_marker_through_coresimulators_client(self) -> None:
@@ -1582,6 +1617,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=False,
             backend=AccessibilityBackend.AX_CORESIMULATOR,
+            wait_for_settle=False,
         )
 
     async def test_tap_point_on_the_guest_backend_is_not_a_hid_tap(self) -> None:
@@ -1597,6 +1633,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_tap_coordinate_with_expected_value_and_api_hid(self) -> None:
@@ -1624,6 +1661,7 @@ class TestParser(TestCase):
             expected_key=AccessibilitySearchableKey.LABEL,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_tap_marker_rejects_api_hid(self) -> None:
@@ -1999,6 +2037,7 @@ class TestParser(TestCase):
             direction=AccessibilityScrollDirection.DOWN,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_scroll_marker(self) -> None:
@@ -2013,6 +2052,7 @@ class TestParser(TestCase):
             direction=AccessibilityScrollDirection.UP,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_scroll_marker_with_ignore_case(self) -> None:
@@ -2027,7 +2067,33 @@ class TestParser(TestCase):
             direction=AccessibilityScrollDirection.UP,
             ignore_case=True,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
+
+    async def test_scroll_marker_with_wait_for_settle(self) -> None:
+        self.client_mock.accessibility_scroll = AsyncMock(return_value=[])
+        await cli_main(cmd_input=["ui", "scroll", "up", "List", "--wait-for-settle"])
+        self.client_mock.accessibility_scroll.assert_called_once_with(
+            target=AccessibilityMarker(
+                value="List",
+                match_key=AccessibilitySearchableKey.LABEL,
+                depth=10,
+            ),
+            direction=AccessibilityScrollDirection.UP,
+            ignore_case=False,
+            backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=True,
+        )
+
+    async def test_scroll_non_marker_rejects_wait_for_settle(self) -> None:
+        self.client_mock.accessibility_scroll = AsyncMock(return_value=[])
+        for cmd in (
+            ["ui", "scroll", "down", "--wait-for-settle"],
+            ["ui", "scroll", "down", "100", "200", "--wait-for-settle"],
+        ):
+            exit_code = await cli_main(cmd_input=cmd)
+            self.assertEqual(exit_code, 1)
+        self.client_mock.accessibility_scroll.assert_not_called()
 
     async def test_scroll_point(self) -> None:
         self.client_mock.accessibility_scroll = AsyncMock(return_value=[])
@@ -2037,6 +2103,7 @@ class TestParser(TestCase):
             direction=AccessibilityScrollDirection.DOWN,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_scroll_on_the_guest_backend(self) -> None:
@@ -2047,6 +2114,7 @@ class TestParser(TestCase):
             direction=AccessibilityScrollDirection.DOWN,
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_scroll_too_many_tokens(self) -> None:
@@ -2069,6 +2137,7 @@ class TestParser(TestCase):
             value="hello",
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_set_value_on_the_guest_backend(self) -> None:
@@ -2093,6 +2162,7 @@ class TestParser(TestCase):
             value="hello",
             ignore_case=False,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
 
     async def test_set_value_marker_with_ignore_case(self) -> None:
@@ -2109,7 +2179,48 @@ class TestParser(TestCase):
             value="hello",
             ignore_case=True,
             backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=False,
         )
+
+    async def test_set_value_marker_with_wait_for_settle(self) -> None:
+        self.client_mock.accessibility_set_value = AsyncMock(return_value=[])
+        await cli_main(
+            cmd_input=[
+                "ui",
+                "set-value",
+                "Field",
+                "--value",
+                "hello",
+                "--wait-for-settle",
+            ]
+        )
+        self.client_mock.accessibility_set_value.assert_called_once_with(
+            target=AccessibilityMarker(
+                value="Field",
+                match_key=AccessibilitySearchableKey.LABEL,
+                depth=10,
+            ),
+            value="hello",
+            ignore_case=False,
+            backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+            wait_for_settle=True,
+        )
+
+    async def test_set_value_point_rejects_wait_for_settle(self) -> None:
+        self.client_mock.accessibility_set_value = AsyncMock(return_value=[])
+        exit_code = await cli_main(
+            cmd_input=[
+                "ui",
+                "set-value",
+                "10",
+                "20",
+                "--value",
+                "hello",
+                "--wait-for-settle",
+            ]
+        )
+        self.assertEqual(exit_code, 1)
+        self.client_mock.accessibility_set_value.assert_not_called()
 
     async def test_drag_and_drop_points(self) -> None:
         self.client_mock.accessibility_drag = AsyncMock(return_value=[])

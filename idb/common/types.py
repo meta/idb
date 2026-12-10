@@ -1564,6 +1564,7 @@ class Client(ABC):
         expected_key: AccessibilitySearchableKey = AccessibilitySearchableKey.LABEL,
         ignore_case: bool = False,
         backend: AccessibilityBackend | None = None,
+        wait_for_settle: bool = False,
     ) -> None:
         pass
 
@@ -1574,6 +1575,7 @@ class Client(ABC):
         direction: AccessibilityScrollDirection,
         ignore_case: bool = False,
         backend: AccessibilityBackend | None = None,
+        wait_for_settle: bool = False,
     ) -> None:
         pass
 
@@ -1584,6 +1586,7 @@ class Client(ABC):
         value: str,
         ignore_case: bool = False,
         backend: AccessibilityBackend | None = None,
+        wait_for_settle: bool = False,
     ) -> None:
         pass
 

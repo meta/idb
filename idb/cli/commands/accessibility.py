@@ -193,6 +193,18 @@ def _add_ignore_case_arg(parser: ArgumentParser, subject: str) -> None:
     )
 
 
+def _add_wait_for_settle_arg(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "--wait-for-settle",
+        action="store_true",
+        default=False,
+        help=(
+            "Wait for the app's UI to go quiet before retrying if a marker "
+            "moves before the write lands (axbridge marker actions only)"
+        ),
+    )
+
+
 def _add_filter_arg(parser: ArgumentParser) -> None:
     parser.add_argument(
         "--filter",
@@ -858,6 +870,7 @@ class AccessibilityScrollCommand(ClientCommand):
             "--depth", type=int, default=10, help="Maximum tree depth to search"
         )
         _add_ignore_case_arg(parser, subject="the marker")
+        _add_wait_for_settle_arg(parser)
         _add_backend_arg(parser)
 
     async def run_with_client(self, args: Namespace, client: Client) -> None:
@@ -866,11 +879,14 @@ class AccessibilityScrollCommand(ClientCommand):
             match_key=ACCESSIBILITY_KEY_BY_NAME[args.match_key],
             depth=args.depth,
         )
+        if args.wait_for_settle and not isinstance(target, AccessibilityMarker):
+            raise IdbException("--wait-for-settle is only valid for marker targets")
         await client.accessibility_scroll(
             target=target,
             direction=AccessibilityScrollDirection[args.direction.upper()],
             ignore_case=args.ignore_case,
             backend=action_backend(args),
+            wait_for_settle=args.wait_for_settle,
         )
 
 
@@ -901,6 +917,7 @@ class AccessibilitySetValueCommand(ClientCommand):
             "--depth", type=int, default=10, help="Maximum tree depth to search"
         )
         _add_ignore_case_arg(parser, subject="the marker")
+        _add_wait_for_settle_arg(parser)
         _add_backend_arg(parser)
 
     async def run_with_client(self, args: Namespace, client: Client) -> None:
@@ -911,11 +928,14 @@ class AccessibilitySetValueCommand(ClientCommand):
         )
         if target is None:
             raise IdbException("set-value requires 'x y' coordinates or a marker")
+        if args.wait_for_settle and not isinstance(target, AccessibilityMarker):
+            raise IdbException("--wait-for-settle is only valid for marker targets")
         await client.accessibility_set_value(
             target=target,
             value=args.value,
             ignore_case=args.ignore_case,
             backend=action_backend(args),
+            wait_for_settle=args.wait_for_settle,
         )
 
 

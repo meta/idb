@@ -95,6 +95,15 @@ class TapCommand(ClientCommand):
             default=False,
             help="Compare the marker case-insensitively",
         )
+        parser.add_argument(
+            "--wait-for-settle",
+            action="store_true",
+            default=False,
+            help=(
+                "Wait for the app's UI to go quiet before retrying if a marker "
+                "moves before the write lands (axbridge marker taps only)"
+            ),
+        )
         super().add_parser_arguments(parser)
 
     def is_coordinate_hid_tap(self, args: Namespace) -> bool:
@@ -133,6 +142,8 @@ class TapCommand(ClientCommand):
                 "a marker tap is always an accessibility press; drop --api hid, "
                 "name an accessibility backend, or pass 'x y' coordinates"
             )
+        if args.wait_for_settle and not is_marker:
+            raise IdbException("--wait-for-settle is only valid for marker taps")
 
         if self.is_coordinate_hid_tap(args):
             await client.tap(x=int(target[0]), y=int(target[1]), duration=args.duration)
@@ -163,4 +174,5 @@ class TapCommand(ClientCommand):
             expected_key=_SEARCHABLE_KEY_NAMES[args.expected_key],
             ignore_case=args.ignore_case,
             backend=action_backend(args),
+            wait_for_settle=args.wait_for_settle,
         )
