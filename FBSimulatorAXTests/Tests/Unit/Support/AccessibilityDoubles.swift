@@ -23,7 +23,14 @@ import os
 // are read from Swift by the tests themselves and stay invisible to Objective-C.
 
 class AXPTranslationObjectDouble: NSObject, AXTranslationReference {
-  @objc var bridgeDelegateToken: String!
+  // A double can answer requests running at once, as `frontmostApplicationResult` answers every raw
+  // resolution, and each request sets its token on what it was answered with. The live service decodes a
+  // new translation object for each answer, so nothing is shared there.
+  private let token = OSAllocatedUnfairLock<String?>(initialState: nil)
+  @objc var bridgeDelegateToken: String! {
+    get { token.withLock { $0 } }
+    set { token.withLock { $0 = newValue } }
+  }
   @objc var pid: pid_t = 12345
   @objc var objectID: UInt64 = 0
 
