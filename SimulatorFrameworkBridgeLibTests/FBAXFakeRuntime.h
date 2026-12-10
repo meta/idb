@@ -108,6 +108,11 @@ NSDictionary<NSString *, id> *FBAXGeometryDictionaryProbe(BOOL rectangle, BOOL r
 @property (nonatomic, readonly, strong) NSMutableArray<NSDictionary<NSString *, id> *> *requests;
 /** What `-requestSignal:fromApplication:` answers with. */
 @property (nonatomic, strong) FBAXWriteOutcome *requestOutcome;
+/**
+ * Called with each request once it is recorded, on the thread that made it. A report delivered from here is
+ * queued for the stream before the request returns, as from an application that answers at once.
+ */
+@property (nullable, nonatomic, copy) void (^requestHandler)(FBAXFakeQuiescenceMonitor *monitor, FBAXQuiescenceSignal signal);
 @property (nonatomic, readonly, getter = isInvalidated) BOOL invalidated;
 
 /** Calls the handler as the live monitor would on hearing `report`. Dropped once invalidated. */
@@ -221,6 +226,8 @@ NSDictionary<NSString *, id> *FBAXGeometryDictionaryProbe(BOOL rectangle, BOOL r
 @property (nullable, nonatomic, copy) NSString *quiescenceMonitorError;
 /** Every monitor started, in order. */
 @property (nonatomic, readonly, strong) NSMutableArray<FBAXFakeQuiescenceMonitor *> *quiescenceMonitors;
+/** The `requestHandler` each monitor starts with, so a stream's first requests can be answered. */
+@property (nullable, nonatomic, copy) void (^quiescenceRequestHandler)(FBAXFakeQuiescenceMonitor *monitor, FBAXQuiescenceSignal signal);
 
 /** What both write methods answer with. */
 @property (nonatomic, strong) FBAXWriteOutcome *writeOutcome;

@@ -271,6 +271,9 @@ NSDictionary<NSString *, id> *FBAXGeometryDictionaryProbe(BOOL rectangle, BOOL r
 - (FBAXWriteOutcome *)requestSignal:(FBAXQuiescenceSignal)signal fromApplication:(id)element
 {
   [self.requests addObject:@{@"signal" : @(signal), @"element" : element}];
+  if (self.requestHandler) {
+    self.requestHandler(self, signal);
+  }
   return self.requestOutcome;
 }
 
@@ -677,6 +680,7 @@ static NSDictionary *FBAXFakeSnapshotNode(FBAXFakeElement *element,
     return nil;
   }
   FBAXFakeQuiescenceMonitor *monitor = [[FBAXFakeQuiescenceMonitor alloc] initWithHandler:handler];
+  monitor.requestHandler = self.quiescenceRequestHandler;
   [self.quiescenceMonitors addObject:monitor];
   return monitor;
 }

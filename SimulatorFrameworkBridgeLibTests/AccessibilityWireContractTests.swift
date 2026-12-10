@@ -488,15 +488,20 @@ extension BridgeServerSocketTests {
     XCTAssertEqual(try success(nextEvent(BridgeAXQuiescenceEvent.self, on: stream)), .touchesCompleted(pid: pid))
   }
 
-  // Long enough a threshold that the first signal is always answered within it, however loaded the machine.
+  // The run loop answers as soon as it is asked, so the stream handles the answer as soon as it has made its
+  // requests, before a threshold timer can fire: only the animations, which never answer, are holding it busy.
+  // Answered from the test once it saw the request, the answer could come after the threshold on a loaded machine.
   func testABusyApplicationNamesTheSignalsHoldingItBusy() throws {
     let pid = getpid()
     let runtime = runtimeServing([pid])
+    runtime.quiescenceRequestHandler = { monitor, signal in
+      if signal == .runLoopIdle {
+        monitor.deliver(.runLoopIdle, pid: pid)
+      }
+    }
     let stream = try openStream(runtime, .quiescence(pid: pid, busyThresholdMs: 500, quietWindowMs: 0))
     defer { closeStream(stream.client) }
 
-    let monitor = try quiescenceMonitor(of: runtime, requests: 2)
-    monitor.deliver(.runLoopIdle, pid: pid)
     XCTAssertEqual(
       try success(nextEvent(BridgeAXQuiescenceEvent.self, on: stream)), .state(.busy, busySignals: [.animationsInactive], pid: pid))
   }
