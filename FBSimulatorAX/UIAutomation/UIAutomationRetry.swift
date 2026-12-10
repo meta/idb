@@ -94,7 +94,7 @@ public extension UIAutomationError {
     case .elementNotFound, .elementNotOnScreen, .frameUnavailable, .noElementAtPoint, .timedOut,
       .applicationUnavailable, .applicationNotResponding:
       return .nothingWritten
-    case .valueMismatch, .elementMoved:
+    case .valueMismatch, .elementMoved, .elementAmbiguous:
       return .rereadFirst
     case let .writeUnconfirmed(_, idempotent, _):
       return idempotent ? .idempotent : .outcomeUnknown

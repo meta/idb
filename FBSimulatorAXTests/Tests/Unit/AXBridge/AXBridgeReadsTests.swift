@@ -629,6 +629,7 @@ final class AXBridgeReadsTests: XCTestCase {
       (.applicationNotResponding(backend: backend, pid: 42), .nothingWritten),
       (.valueMismatch(backend: backend, key: "label", expected: "General", actual: "Wi-Fi"), .rereadFirst),
       (.elementMoved(backend: backend, key: "label", value: "General"), .rereadFirst),
+      (.elementAmbiguous(backend: backend, key: "AXLabel", value: "7", expectedKey: "role", expectedValue: "Key", count: 2), .rereadFirst),
       (.writeUnconfirmed(backend: backend, idempotent: false, underlying: AXBridgeError.guestFailure("x")), .outcomeUnknown),
       (.writeUnconfirmed(backend: backend, idempotent: true, underlying: AXBridgeError.guestFailure("x")), .idempotent),
       (.markerRequired(backend: backend, operation: "Wait"), .willNotChange),
@@ -2648,6 +2649,205 @@ final class AXBridgeReadsTests: XCTestCase {
       XCTAssertEqual(expected, "General")
       XCTAssertEqual(actual, "General Settings", "a substring is not a match for an equality assertion")
     }
+  }
+
+  private static let keyMarker = AccessibilityElementQuery.marker(value: "7", key: .label, depth: 10)
+  private static let keyRoleAssertion = TapOptions.Assertion(key: .role, value: "Key")
+  private static let containerRect = CGRect(x: 20, y: 120, width: 320, height: 48)
+  private static let keyRect = CGRect(x: 16, y: 580, width: 118, height: 54)
+  private static let secondKeyRect = CGRect(x: 140, y: 580, width: 118, height: 54)
+
+  private static func typedNode(
+    label: String,
+    automationType: Int? = nil,
+    elementType: Any? = nil,
+    rect: CGRect?,
+    children: [[String: Any]] = []
+  ) -> [String: Any] {
+    var node: [String: Any] = [
+      AXWire.Node.label.rawValue: label,
+      AXWire.Node.children.rawValue: children,
+    ]
+    if let automationType {
+      node[AXWire.Node.automationType.rawValue] = NSNumber(value: automationType)
+    }
+    if let elementType {
+      node[AXWire.Node.elementType.rawValue] = elementType
+    }
+    if let rect {
+      node[AXWire.Node.frame.rawValue] = CGRectCreateDictionaryRepresentation(rect) as NSDictionary
+    }
+    return node
+  }
+
+  func testACallerAssertionSkipsASameLabelledContainerToResolveTheMatchingKey() async throws {
+    let reader = Self.reader(children: [
+      Self.typedNode(label: "7", automationType: 0, elementType: "RCTViewComponentView", rect: Self.containerRect),
+      Self.typedNode(label: "7", automationType: 20, elementType: "UIKBKeyView", rect: Self.keyRect),
+    ])
+    let target = try await reader.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+    XCTAssertEqual(target.point, CGPoint(x: Self.keyRect.midX, y: Self.keyRect.midY))
+    XCTAssertEqual(target.assertion, AXBridgeWriteAssertion(key: .label, value: "7"))
+    XCTAssertEqual(target.extraAssertion, AXBridgeWriteAssertion(key: .automationType, value: "20"))
+  }
+
+  func testACallerAssertionSkipsASameLabelledTextFieldToResolveTheMatchingKey() async throws {
+    let reader = Self.reader(children: [
+      Self.typedNode(label: "7", automationType: 49, elementType: "UITextField", rect: Self.containerRect),
+      Self.typedNode(label: "7", automationType: 20, elementType: "UIKBKeyView", rect: Self.keyRect),
+    ])
+    let target = try await reader.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+    XCTAssertEqual(target.point, CGPoint(x: Self.keyRect.midX, y: Self.keyRect.midY))
+    XCTAssertEqual(target.assertion, AXBridgeWriteAssertion(key: .label, value: "7"))
+    XCTAssertEqual(target.extraAssertion, AXBridgeWriteAssertion(key: .automationType, value: "20"))
+  }
+
+  func testACallerAssertionResolvesNestedMatchingKeyInsideSameLabelledContainer() async throws {
+    let reader = Self.reader(children: [
+      Self.typedNode(
+        label: "7", automationType: 0, elementType: "RCTViewComponentView", rect: Self.containerRect,
+        children: [Self.typedNode(label: "7", automationType: 20, elementType: "UIKBKeyView", rect: Self.keyRect)]
+      ),
+    ])
+    let target = try await reader.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+    XCTAssertEqual(target.point, CGPoint(x: Self.keyRect.midX, y: Self.keyRect.midY))
+    XCTAssertEqual(target.extraAssertion, AXBridgeWriteAssertion(key: .automationType, value: "20"))
+  }
+
+  func testACallerAssertionUsesElementTypeWhenRoleCameFromElementType() async throws {
+    let reader = Self.reader(children: [
+      Self.typedNode(label: "7", automationType: 0, elementType: "RCTViewComponentView", rect: Self.containerRect),
+    ])
+    let target = try await reader.writeTarget(
+      for: Self.keyMarker, operation: "A tap", callerAssertion: TapOptions.Assertion(key: .role, value: "RCTViewComponentView")
+    )
+    XCTAssertEqual(target.point, CGPoint(x: Self.containerRect.midX, y: Self.containerRect.midY))
+    XCTAssertEqual(target.assertion, AXBridgeWriteAssertion(key: .label, value: "7"))
+    XCTAssertEqual(target.extraAssertion, AXBridgeWriteAssertion(key: .elementType, value: "RCTViewComponentView"))
+  }
+
+  func testACallerAssertionRefusesDuplicateFramedMatchesInTheWinningTier() async throws {
+    let reader = Self.reader(children: [
+      Self.typedNode(label: "7", automationType: 20, rect: Self.keyRect),
+      Self.typedNode(label: "7", automationType: 20, rect: Self.secondKeyRect),
+    ])
+    do {
+      _ = try await reader.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+      XCTFail("two framed matching Keys must be refused as ambiguous")
+    } catch let error as UIAutomationError {
+      guard case let .elementAmbiguous(_, key, value, expectedKey, expectedValue, count) = error else {
+        return XCTFail("expected elementAmbiguous, got \(error)")
+      }
+      XCTAssertEqual(key, "AXLabel")
+      XCTAssertEqual(value, "7")
+      XCTAssertEqual(expectedKey, "role")
+      XCTAssertEqual(expectedValue, "Key")
+      XCTAssertEqual(count, 2)
+      XCTAssertTrue(error.description.contains("ambiguous"), error.description)
+    }
+  }
+
+  func testACallerAssertionKeepsExactBeforeContainingAndIgnoresUnframedDuplicates() async throws {
+    let thirdKeyRect = CGRect(x: 264, y: 580, width: 118, height: 54)
+    let exactWins = Self.reader(children: [
+      Self.typedNode(label: "70", automationType: 20, rect: Self.secondKeyRect),
+      Self.typedNode(label: "77", automationType: 20, rect: thirdKeyRect),
+      Self.typedNode(label: "7", automationType: 20, rect: nil),
+      Self.typedNode(label: "7", automationType: 20, rect: Self.keyRect),
+    ])
+    let target = try await exactWins.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+    XCTAssertEqual(target.point, CGPoint(x: Self.keyRect.midX, y: Self.keyRect.midY))
+
+    let containingAmbiguous = Self.reader(children: [
+      Self.typedNode(label: "7", automationType: 0, elementType: "RCTViewComponentView", rect: Self.keyRect),
+      Self.typedNode(label: "70", automationType: 20, rect: Self.secondKeyRect),
+      Self.typedNode(label: "77", automationType: 20, rect: thirdKeyRect),
+    ])
+    do {
+      _ = try await containingAmbiguous.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+      XCTFail("two framed containing matches in the winning tier must be refused as ambiguous")
+    } catch let error as UIAutomationError {
+      guard case let .elementAmbiguous(_, _, _, _, _, count) = error else {
+        return XCTFail("expected elementAmbiguous, got \(error)")
+      }
+      XCTAssertEqual(count, 2)
+    }
+  }
+
+  func testACallerAssertionPreservesOffScreenMissingAndMismatchErrors() async throws {
+    let offScreenKey = Self.reader(children: [
+      Self.typedNode(label: "7", automationType: 0, elementType: "RCTViewComponentView", rect: Self.containerRect),
+      Self.typedNode(label: "7", automationType: 20, rect: nil),
+    ])
+    do {
+      _ = try await offScreenKey.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+      XCTFail("an off-screen matching Key must report elementNotOnScreen")
+    } catch let error as UIAutomationError {
+      guard case .elementNotOnScreen = error else {
+        return XCTFail("expected elementNotOnScreen, got \(error)")
+      }
+    }
+
+    let missing = Self.reader(children: [Self.typedNode(label: "8", automationType: 20, rect: Self.containerRect)])
+    do {
+      _ = try await missing.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+      XCTFail("a missing marker must report elementNotFound")
+    } catch let error as UIAutomationError {
+      guard case .elementNotFound = error else {
+        return XCTFail("expected elementNotFound, got \(error)")
+      }
+    }
+
+    let mismatch = Self.reader(children: [
+      Self.typedNode(label: "70", automationType: 48, rect: Self.containerRect),
+      Self.typedNode(label: "7", automationType: 49, rect: Self.childRect),
+    ])
+    do {
+      _ = try await mismatch.writeTarget(for: Self.keyMarker, operation: "A tap", callerAssertion: Self.keyRoleAssertion)
+      XCTFail("no matching Key must report valueMismatch")
+    } catch let error as UIAutomationError {
+      guard case let .valueMismatch(_, key, expected, actual) = error else {
+        return XCTFail("expected valueMismatch, got \(error)")
+      }
+      XCTAssertEqual(key, "role")
+      XCTAssertEqual(expected, "Key")
+      XCTAssertEqual(actual, "TextField")
+    }
+  }
+
+  func testUnassertedMarkerWriteKeepsFirstMatchAndOmitsExtraAssertion() async throws {
+    let reader = Self.reader(children: [
+      Self.typedNode(label: "7", automationType: 20, rect: Self.keyRect),
+      Self.typedNode(label: "7", automationType: 20, rect: Self.secondKeyRect),
+    ])
+    let target = try await reader.writeTarget(for: Self.keyMarker, operation: "A tap")
+    XCTAssertEqual(target.point, CGPoint(x: Self.keyRect.midX, y: Self.keyRect.midY))
+    XCTAssertEqual(target.assertion, AXBridgeWriteAssertion(key: .label, value: "7"))
+    XCTAssertNil(target.extraAssertion)
+  }
+
+  func testAssertedMarkerTapSendsExtraAssertionOnTheWire() async throws {
+    let tree: [String: Any] = [
+      AXWire.Node.label.rawValue: "root",
+      AXWire.Node.frame.rawValue: CGRectCreateDictionaryRepresentation(Self.rootRect) as NSDictionary,
+      AXWire.Node.children.rawValue: [
+        Self.typedNode(label: "7", automationType: 0, elementType: "RCTViewComponentView", rect: Self.containerRect),
+        Self.typedNode(label: "7", automationType: 20, elementType: "UIKBKeyView", rect: Self.keyRect),
+      ],
+    ]
+    let (reader, transport) = try nativeWaitReader(responses: [
+      treeAnswer(tree, pid: 42),
+      writtenAnswer(pid: 42),
+    ])
+    try await reader.tap(Self.keyMarker, options: TapOptions(assertion: Self.keyRoleAssertion))
+    let requests = await transport.requests
+    guard case let .write(writeRequest)? = requests.last else {
+      return XCTFail("expected a write request, got \(requests)")
+    }
+    XCTAssertEqual(writeRequest.x, Double(Self.keyRect.midX))
+    XCTAssertEqual(writeRequest.y, Double(Self.keyRect.midY))
+    XCTAssertEqual(writeRequest.assertion, AXBridgeWriteAssertion(key: .label, value: "7"))
+    XCTAssertEqual(writeRequest.extraAssertion, AXBridgeWriteAssertion(key: .automationType, value: "20"))
   }
 
   // A coordinate carries no value, so a caller assertion on a point costs a hit-test a bare point write does not.

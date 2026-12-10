@@ -65,17 +65,44 @@ extension AXBridgeSnapshotDecoder {
   /// type, then translator subrole before role (the refinement is the name a caller wants), then a
   /// class-name string. `Any` and stringified numbers come last so nothing identifying is discarded.
   private static func role(of node: BridgeAXNode) -> String? {
+    resolvedRole(of: node)?.name
+  }
+
+  /// The raw wire attribute (`automationType` or `elementType`) `role(of:)` derived `node`'s role from,
+  /// or nil when no XCTest-vocabulary attribute supplied it.
+  static func roleAssertion(of node: BridgeAXNode) -> BridgeAXWriteAssertion? {
+    resolvedRole(of: node)?.assertion
+  }
+
+  private static func resolvedRole(of node: BridgeAXNode) -> (name: String, assertion: BridgeAXWriteAssertion?)? {
     let automationName = node.automationType?.integer.flatMap { AXRoleVocabulary.name(forElementType: Int($0)) }
-    let identifying =
-      (automationName == AXRoleVocabulary.untypedName ? nil : automationName)
-      ?? node.elementType?.integer.flatMap { AXRoleVocabulary.name(forElementType: Int($0)) }
-      ?? node.translatorSubrole.flatMap { BridgeAXTranslatorSubrole(rawValue: $0)?.name }
-      ?? node.translatorRole.flatMap { BridgeAXTranslatorRole(rawValue: $0)?.name }
-      ?? node.elementType?.string
-    return identifying
-      ?? automationName
-      ?? node.automationType?.text
-      ?? node.elementType?.text
+    if let automationName, automationName != AXRoleVocabulary.untypedName, let raw = node.automationType?.text {
+      return (automationName, BridgeAXWriteAssertion(key: .automationType, value: raw))
+    }
+    if let elementName = node.elementType?.integer.flatMap({ AXRoleVocabulary.name(forElementType: Int($0)) }),
+      let raw = node.elementType?.text
+    {
+      return (elementName, BridgeAXWriteAssertion(key: .elementType, value: raw))
+    }
+    if let subrole = node.translatorSubrole.flatMap({ BridgeAXTranslatorSubrole(rawValue: $0)?.name }) {
+      return (subrole, nil)
+    }
+    if let role = node.translatorRole.flatMap({ BridgeAXTranslatorRole(rawValue: $0)?.name }) {
+      return (role, nil)
+    }
+    if let elementString = node.elementType?.string {
+      return (elementString, BridgeAXWriteAssertion(key: .elementType, value: elementString))
+    }
+    if let automationName, let raw = node.automationType?.text {
+      return (automationName, BridgeAXWriteAssertion(key: .automationType, value: raw))
+    }
+    if let raw = node.automationType?.text {
+      return (raw, BridgeAXWriteAssertion(key: .automationType, value: raw))
+    }
+    if let raw = node.elementType?.text {
+      return (raw, BridgeAXWriteAssertion(key: .elementType, value: raw))
+    }
+    return nil
   }
 
   /// Nil when the read did not ask whether a touch reaches the element.

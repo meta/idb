@@ -224,4 +224,31 @@ struct AXBridgeSnapshotDecoderTests {
     #expect(element.children.isEmpty)
     #expect(element.handle == nil, "a guest read has nothing to act through")
   }
+
+  @Test
+  func roleAssertionMatchesTheAttributeRoleResolvedFrom() {
+    let keyNode = BridgeAXNode(wire: [
+      AXWire.Node.automationType.rawValue: NSNumber(value: 20),
+      AXWire.Node.elementType.rawValue: "UIKBKeyView",
+    ])
+    #expect(AXBridgeSnapshotDecoder.roleAssertion(of: keyNode) == BridgeAXWriteAssertion(key: .automationType, value: "20"))
+
+    let containerNode = BridgeAXNode(wire: [
+      AXWire.Node.automationType.rawValue: NSNumber(value: 0),
+      AXWire.Node.elementType.rawValue: "RCTViewComponentView",
+    ])
+    #expect(AXBridgeSnapshotDecoder.roleAssertion(of: containerNode) == BridgeAXWriteAssertion(key: .elementType, value: "RCTViewComponentView"))
+
+    let elementTypeNumberNode = BridgeAXNode(wire: [
+      AXWire.Node.automationType.rawValue: NSNumber(value: 0),
+      AXWire.Node.elementType.rawValue: NSNumber(value: 9),
+    ])
+    #expect(AXBridgeSnapshotDecoder.roleAssertion(of: elementTypeNumberNode) == BridgeAXWriteAssertion(key: .elementType, value: "9"))
+
+    let untypedOnlyNode = BridgeAXNode(wire: [AXWire.Node.automationType.rawValue: NSNumber(value: 0)])
+    #expect(AXBridgeSnapshotDecoder.roleAssertion(of: untypedOnlyNode) == BridgeAXWriteAssertion(key: .automationType, value: "0"))
+
+    let translatorOnlyNode = BridgeAXNode(wire: [AXWire.Node.translatorRole.rawValue: NSNumber(value: 2)])
+    #expect(AXBridgeSnapshotDecoder.roleAssertion(of: translatorOnlyNode) == nil)
+  }
 }
