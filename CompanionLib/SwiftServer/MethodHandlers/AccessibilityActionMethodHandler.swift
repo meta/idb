@@ -26,19 +26,22 @@ protocol AccessibilityActing {
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend,
     expectedValue: String?,
-    expectedKey: AXSearchableKey
+    expectedKey: AXSearchableKey,
+    waitForSettle: Bool
   ) async throws
 
   func accessibilityScroll(
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend,
-    direction: AccessibilityScrollDirection
+    direction: AccessibilityScrollDirection,
+    waitForSettle: Bool
   ) async throws
 
   func accessibilitySetValue(
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend,
-    value: String
+    value: String,
+    waitForSettle: Bool
   ) async throws
 
   func accessibilityDrag(
@@ -67,13 +70,16 @@ struct AccessibilityActionMethodHandler {
       return try await AccessibilityActionRequestTranslation.waitResponse {
         try await commandExecutor.accessibilityWait(query: query, backend: backend, timeout: timeout, pollInterval: pollInterval)
       }
-    case let .tap(query, backend, expectedValue, expectedKey):
+    case let .tap(query, backend, expectedValue, expectedKey, waitForSettle):
       try await commandExecutor.accessibilityTap(
-        query: query, backend: backend, expectedValue: expectedValue, expectedKey: expectedKey)
-    case let .scroll(query, backend, direction):
-      try await commandExecutor.accessibilityScroll(query: query, backend: backend, direction: direction)
-    case let .setValue(query, backend, value):
-      try await commandExecutor.accessibilitySetValue(query: query, backend: backend, value: value)
+        query: query, backend: backend, expectedValue: expectedValue, expectedKey: expectedKey,
+        waitForSettle: waitForSettle)
+    case let .scroll(query, backend, direction, waitForSettle):
+      try await commandExecutor.accessibilityScroll(
+        query: query, backend: backend, direction: direction, waitForSettle: waitForSettle)
+    case let .setValue(query, backend, value, waitForSettle):
+      try await commandExecutor.accessibilitySetValue(
+        query: query, backend: backend, value: value, waitForSettle: waitForSettle)
     case let .drag(source, destination, backend, options):
       try await commandExecutor.accessibilityDrag(
         from: source, to: destination, backend: backend, options: options)

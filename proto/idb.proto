@@ -646,6 +646,11 @@ message AccessibilityActionRequest {
   // one that does not ask — is unaffected; an older server ignores this field
   // entirely and acts as if it were unset.
   AccessibilityInfoRequest.Backend backend = 11;
+  // Wait for the owning application to go quiet before retrying a marker
+  // action refused because the element moved (and nothing was written).
+  // Valid for tap, scroll, and set_value with a marker target; absent on an
+  // older client, which preserves the immediate single retry.
+  bool wait_for_settle = 12;
 
   message Tap {
     bool check_expected_value = 1;

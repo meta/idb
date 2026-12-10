@@ -30,13 +30,15 @@ struct CompanionAccessibility: @unchecked Sendable {
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend = .accessibility,
     expectedValue: String?,
-    expectedKey: AXSearchableKey
+    expectedKey: AXSearchableKey,
+    waitForSettle: Bool = false
   ) async throws {
     guard let simulator = target as? Simulator else {
       throw IDBCommandError.simulatorOnlyOperation(operation: "tap by accessibility", targetDescription: String(describing: target))
     }
     let assertion = expectedValue.map { TapOptions.Assertion(key: expectedKey, value: $0) }
-    try await simulator.uiAutomation(backend: backend).tap(query, options: TapOptions(assertion: assertion))
+    try await simulator.uiAutomation(backend: backend).tap(
+      query, options: TapOptions(assertion: assertion, waitForSettle: waitForSettle))
   }
 
   /// The read itself, before it is formatted, so a caller can also report how the read went.
@@ -84,23 +86,25 @@ struct CompanionAccessibility: @unchecked Sendable {
   func accessibilityScroll(
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend = .accessibility,
-    direction: AccessibilityScrollDirection
+    direction: AccessibilityScrollDirection,
+    waitForSettle: Bool = false
   ) async throws {
     guard let simulator = target as? Simulator else {
       throw IDBCommandError.simulatorOnlyOperation(operation: "scroll by accessibility", targetDescription: String(describing: target))
     }
-    try await simulator.uiAutomation(backend: backend).scroll(query, direction: direction)
+    try await simulator.uiAutomation(backend: backend).scroll(query, direction: direction, waitForSettle: waitForSettle)
   }
 
   func accessibilitySetValue(
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend = .accessibility,
-    value: String
+    value: String,
+    waitForSettle: Bool = false
   ) async throws {
     guard let simulator = target as? Simulator else {
       throw IDBCommandError.simulatorOnlyOperation(operation: "set value by accessibility", targetDescription: String(describing: target))
     }
-    try await simulator.uiAutomation(backend: backend).setValue(value, for: query)
+    try await simulator.uiAutomation(backend: backend).setValue(value, for: query, waitForSettle: waitForSettle)
   }
 
   func accessibilityDrag(

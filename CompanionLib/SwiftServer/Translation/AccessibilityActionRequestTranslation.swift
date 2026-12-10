@@ -21,9 +21,13 @@ enum AccessibilityActionRequestTranslation {
   /// A request that has been checked, with every endpoint and option resolved.
   enum Action: Equatable {
     case wait(query: AccessibilityElementQuery, backend: UIAutomationBackend, timeout: Double, pollInterval: Double)
-    case tap(query: AccessibilityElementQuery, backend: UIAutomationBackend, expectedValue: String?, expectedKey: AXSearchableKey)
-    case scroll(query: AccessibilityElementQuery, backend: UIAutomationBackend, direction: AccessibilityScrollDirection)
-    case setValue(query: AccessibilityElementQuery, backend: UIAutomationBackend, value: String)
+    case tap(
+      query: AccessibilityElementQuery, backend: UIAutomationBackend, expectedValue: String?,
+      expectedKey: AXSearchableKey, waitForSettle: Bool)
+    case scroll(
+      query: AccessibilityElementQuery, backend: UIAutomationBackend, direction: AccessibilityScrollDirection,
+      waitForSettle: Bool)
+    case setValue(query: AccessibilityElementQuery, backend: UIAutomationBackend, value: String, waitForSettle: Bool)
     case drag(
       source: AccessibilityElementQuery, destination: AccessibilityElementQuery, backend: UIAutomationBackend,
       options: DragOptions)
@@ -39,6 +43,9 @@ enum AccessibilityActionRequestTranslation {
       guard !request.ignoreCase else {
         throw RPCError(code: .invalidArgument, message: "wait does not support ignore_case")
       }
+      guard !request.waitForSettle else {
+        throw RPCError(code: .invalidArgument, message: "wait does not support wait_for_settle")
+      }
       guard wait.timeout.isFinite, wait.timeout >= 0, wait.pollInterval.isFinite, wait.pollInterval > 0, wait.pollInterval * 1_000_000_000 < Double(UInt64.max) else {
         throw RPCError(code: .invalidArgument, message: "wait requires a finite nonnegative timeout and a finite positive poll_interval")
       }
@@ -47,20 +54,31 @@ enum AccessibilityActionRequestTranslation {
         backend: backend,
         timeout: wait.timeout, pollInterval: wait.pollInterval)
     case let .tap(tap):
+      let query = try requiredQuery(from: request, action: "tap")
+      try validateWaitForSettle(request, query: query)
       return .tap(
-        query: try requiredQuery(from: request, action: "tap"),
+        query: query,
         backend: backend,
         expectedValue: tap.checkExpectedValue ? tap.expectedValue : nil,
-        expectedKey: try searchableKey(from: tap.expectedKey))
+        expectedKey: try searchableKey(from: tap.expectedKey),
+        waitForSettle: request.waitForSettle)
     case let .scroll(scroll):
+      let query = try targetedQuery(from: request) ?? .frontmost
+      try validateWaitForSettle(request, query: query)
       return .scroll(
-        query: try targetedQuery(from: request) ?? .frontmost,
+        query: query,
         backend: backend,
-        direction: try scrollDirection(from: scroll.direction))
+        direction: try scrollDirection(from: scroll.direction),
+        waitForSettle: request.waitForSettle)
     case let .setValue(setValue):
+      let query = try requiredQuery(from: request, action: "set_value")
+      try validateWaitForSettle(request, query: query)
       return .setValue(
-        query: try requiredQuery(from: request, action: "set_value"), backend: backend, value: setValue.value)
+        query: query, backend: backend, value: setValue.value, waitForSettle: request.waitForSettle)
     case let .drag(drag):
+      guard !request.waitForSettle else {
+        throw RPCError(code: .invalidArgument, message: "drag does not support wait_for_settle")
+      }
       return try dragAction(request: request, drag: drag, backend: backend)
     case .none:
       // Also what an action this companion is too old to know reads as: proto3 deserializes an
@@ -177,6 +195,16 @@ enum AccessibilityActionRequestTranslation {
   }
 
   // MARK: - Targets
+
+  private static func validateWaitForSettle(
+    _ request: Idb_AccessibilityActionRequest,
+    query: AccessibilityElementQuery
+  ) throws {
+    guard request.waitForSettle else { return }
+    guard case .marker = query else {
+      throw RPCError(code: .invalidArgument, message: "wait_for_settle requires a marker target")
+    }
+  }
 
   private static func requiredQuery(from request: Idb_AccessibilityActionRequest, action: String) throws -> AccessibilityElementQuery {
     guard let query = try targetedQuery(from: request) else {

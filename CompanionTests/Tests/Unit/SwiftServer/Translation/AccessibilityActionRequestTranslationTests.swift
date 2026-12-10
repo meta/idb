@@ -197,7 +197,7 @@ final class AccessibilityActionRequestTranslationTests: XCTestCase {
       translated,
       .tap(
         query: .marker(value: "GETTING STARTED", key: .label, depth: 0), backend: guest, expectedValue: nil,
-        expectedKey: .label))
+        expectedKey: .label, waitForSettle: false))
   }
 
   func testScrollCarriesTheRequestedBackend() throws {
@@ -208,7 +208,9 @@ final class AccessibilityActionRequestTranslationTests: XCTestCase {
     }
     XCTAssertEqual(
       translated,
-      .scroll(query: .marker(value: "Notification Center", key: .label, depth: 0), backend: guest, direction: .down))
+      .scroll(
+        query: .marker(value: "Notification Center", key: .label, depth: 0), backend: guest, direction: .down,
+        waitForSettle: false))
   }
 
   func testSetValueCarriesTheRequestedBackend() throws {
@@ -219,7 +221,9 @@ final class AccessibilityActionRequestTranslationTests: XCTestCase {
     }
     XCTAssertEqual(
       translated,
-      .setValue(query: .marker(value: "Search", key: .label, depth: 0), backend: guest, value: "hello"))
+      .setValue(
+        query: .marker(value: "Search", key: .label, depth: 0), backend: guest, value: "hello",
+        waitForSettle: false))
   }
 
   func testDragCarriesTheRequestedBackend() throws {
@@ -240,7 +244,7 @@ final class AccessibilityActionRequestTranslationTests: XCTestCase {
       translated,
       .tap(
         query: .marker(value: "General", key: .label, depth: 0), backend: .accessibility, expectedValue: nil,
-        expectedKey: .label))
+        expectedKey: .label, waitForSettle: false))
   }
 
   func testAnUnknownBackendIsRefused() {

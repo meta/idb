@@ -11,6 +11,7 @@ import CoreGraphics
 import FBSimulatorAX
 @preconcurrency import FBSimulatorControl
 import Foundation
+import GRPCCore
 import IDBGRPCSwift
 import SwiftProtobuf
 import Testing
@@ -27,6 +28,7 @@ private final class RecordingAccessibilityActor: AccessibilityActing {
   private(set) var valueSet: String?
   private(set) var draggedFrom: AccessibilityElementQuery?
   private(set) var draggedTo: AccessibilityElementQuery?
+  private(set) var waitForSettle: Bool?
 
   func accessibilityWait(
     query: AccessibilityElementQuery,
@@ -41,30 +43,36 @@ private final class RecordingAccessibilityActor: AccessibilityActing {
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend,
     expectedValue: String?,
-    expectedKey: AXSearchableKey
+    expectedKey: AXSearchableKey,
+    waitForSettle: Bool
   ) async throws {
     tapped = query
     self.backend = backend
+    self.waitForSettle = waitForSettle
   }
 
   func accessibilityScroll(
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend,
-    direction: AccessibilityScrollDirection
+    direction: AccessibilityScrollDirection,
+    waitForSettle: Bool
   ) async throws {
     scrolled = query
     scrolledDirection = direction
     self.backend = backend
+    self.waitForSettle = waitForSettle
   }
 
   func accessibilitySetValue(
     query: AccessibilityElementQuery,
     backend: UIAutomationBackend,
-    value: String
+    value: String,
+    waitForSettle: Bool
   ) async throws {
     valueSetOn = query
     valueSet = value
     self.backend = backend
+    self.waitForSettle = waitForSettle
   }
 
   func accessibilityDrag(
@@ -198,6 +206,73 @@ struct AccessibilityActionMethodHandlerTests {
       $0.tap = .init()
     }
     #expect(executor.backend == .accessibility)
+    #expect(executor.waitForSettle == false)
+  }
+
+  @Test
+  func waitForSettleReachesTheExecutorForMarkerWriteActions() async throws {
+    let tapExecutor = try await respond {
+      $0.backend = .axbridge
+      $0.marker = "Submit"
+      $0.waitForSettle = true
+      $0.tap = .init()
+    }
+    #expect(tapExecutor.waitForSettle == true)
+
+    let scrollExecutor = try await respond {
+      $0.backend = .axbridge
+      $0.marker = "List"
+      $0.waitForSettle = true
+      $0.scroll = .with { $0.direction = .down }
+    }
+    #expect(scrollExecutor.waitForSettle == true)
+
+    let setValueExecutor = try await respond {
+      $0.backend = .axbridge
+      $0.marker = "Search"
+      $0.waitForSettle = true
+      $0.setValue = .with { $0.value = "hello" }
+    }
+    #expect(setValueExecutor.waitForSettle == true)
+  }
+
+  @Test
+  func waitForSettleIsRejectedForUnsupportedActionsAndNonMarkerTargets() async throws {
+    let cases: [(inout Idb_AccessibilityActionRequest) -> Void] = [
+      {
+        $0.marker = "Settings"
+        $0.waitForSettle = true
+        $0.wait = .with {
+          $0.timeout = 5
+          $0.pollInterval = 0.5
+        }
+      },
+      {
+        $0.marker = "Source"
+        $0.waitForSettle = true
+        $0.drag = .with { $0.marker = "Destination" }
+      },
+      {
+        $0.point = .with {
+          $0.x = 10
+          $0.y = 20
+        }
+        $0.waitForSettle = true
+        $0.tap = .init()
+      },
+      {
+        $0.waitForSettle = true
+        $0.scroll = .with { $0.direction = .down }
+      },
+    ]
+    for mutate in cases {
+      do {
+        _ = try await respond(mutate)
+        Issue.record("expected invalidArgument for unsupported wait_for_settle request")
+      } catch let error as RPCError {
+        #expect(error.code == .invalidArgument)
+      }
+    }
   }
 }
 
