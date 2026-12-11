@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+internal import FBControlCore
 import FBDeviceControl
 import Foundation
 internal import IDBConcurrency
@@ -36,9 +37,11 @@ public final class DeviceHIDCommands: Sendable {
   private let admissionKey: String
   private let state: Atomic<State>
   private let checkRuntime: @Sendable () async throws -> Void
+  private let checkKeyboardRuntime: @Sendable () async throws -> Void
   private let makeTransport: @Sendable (UUID) -> DeviceHIDTransport
   private let prepareTouch: @Sendable (String, DeviceHIDTouchSequence) async throws -> DeviceHIDPreparedTouch
   private let prepareButton: @Sendable (String, DeviceHIDButton, TimeInterval?) async throws -> DeviceHIDPreparedButton
+  private let prepareKeyboard: @Sendable (String, DeviceHIDKeySequence) async throws -> DeviceHIDPreparedKeyboard
   private let makeButtonTransport: @Sendable (UUID) -> DeviceHIDTransport
   private let orientationTool: DeviceOrientationTool
   private let prepareLive: @Sendable (String) async throws -> DeviceHIDLivePreparation
@@ -46,9 +49,15 @@ public final class DeviceHIDCommands: Sendable {
   init(
     device: Device,
     checkRuntime: @escaping @Sendable () async throws -> Void = { try await DeviceHIDRuntime.checkAsync() },
+    checkKeyboardRuntime: @escaping @Sendable () async throws -> Void = { try await DeviceHIDRuntime.checkAsync(work: { try DeviceHIDRuntime.check(keyboard: true) }) },
     makeTransport: @escaping @Sendable (UUID) -> DeviceHIDTransport = { DeviceHIDTransport(deviceIdentifier: $0) },
     prepareTouch: @escaping @Sendable (String, DeviceHIDTouchSequence) async throws -> DeviceHIDPreparedTouch = { try await DeviceHIDPreparation.prepare(udid: $0, sequence: $1) },
     prepareButton: @escaping @Sendable (String, DeviceHIDButton, TimeInterval?) async throws -> DeviceHIDPreparedButton = { try await DeviceHIDPreparation.prepare(udid: $0, button: $1, duration: $2) },
+    prepareKeyboard: @escaping @Sendable (String, DeviceHIDKeySequence) async throws -> DeviceHIDPreparedKeyboard = { udid, sequence in
+      let identifier = try await DeviceHIDPreparation.prepareIdentity(
+        udid: udid, on: HostSubprocessLauncher(), queryTimeout: 10, temporaryRoot: FileManager.default.temporaryDirectory)
+      return DeviceHIDPreparedKeyboard(deviceIdentifier: identifier, sequence: sequence)
+    },
     makeButtonTransport: @escaping @Sendable (UUID) -> DeviceHIDTransport = { DeviceHIDTransport(deviceIdentifier: $0, kind: .button) },
     orientationTool: DeviceOrientationTool = DeviceOrientationTool(),
     prepareLive: @escaping @Sendable (String) async throws -> DeviceHIDLivePreparation = { try await DeviceHIDPreparation.prepareLive(udid: $0) }
@@ -56,9 +65,11 @@ public final class DeviceHIDCommands: Sendable {
     state = Atomic(wrappedValue: State(device: device))
     admissionKey = device.udid.lowercased()
     self.checkRuntime = checkRuntime
+    self.checkKeyboardRuntime = checkKeyboardRuntime
     self.makeTransport = makeTransport
     self.prepareTouch = prepareTouch
     self.prepareButton = prepareButton
+    self.prepareKeyboard = prepareKeyboard
     self.makeButtonTransport = makeButtonTransport
     self.orientationTool = orientationTool
     self.prepareLive = prepareLive
@@ -75,6 +86,12 @@ public final class DeviceHIDCommands: Sendable {
       throw DeviceHIDError.preparationFailed("Button hold must be finite, nonnegative, and less than five seconds")
     }
     try await perform { udid in .button(try await self.prepareButton(udid, button, duration)) }
+  }
+
+  /// Sends a complete keyboard recipe on USB HID usage page 7.
+  public func keys(_ sequence: DeviceHIDKeySequence) async throws {
+    guard !sequence.contacts.isEmpty else { return }
+    try await perform { udid in .keyboard(try await self.prepareKeyboard(udid, sequence)) }
   }
 
   /// Joins the currently admitted owner for this UDID without cancelling it or clearing quarantine.
@@ -268,13 +285,16 @@ public final class DeviceHIDCommands: Sendable {
       try Task.checkCancellation()
       let prepared = try await prepare(udid)
       try state.sync { try $0.checkAdmission(id) }
-      try await checkRuntime()
+      switch prepared {
+      case .keyboard: try await checkKeyboardRuntime()
+      case .touch, .button: try await checkRuntime()
+      }
       try Task.checkCancellation()
       try state.sync { try $0.checkAdmission(id) }
       let transport: DeviceHIDTransport
       switch prepared {
       case .touch: transport = makeTransport(prepared.deviceIdentifier)
-      case .button: transport = makeButtonTransport(prepared.deviceIdentifier)
+      case .button, .keyboard: transport = makeButtonTransport(prepared.deviceIdentifier)
       }
       let operation = DeviceHIDOperation(
         transport: transport,

@@ -113,8 +113,23 @@ struct DeviceHIDContactPlan: Sendable {
   let duration: TimeInterval
   let positions: [DeviceHIDPosition]
   var pause: TimeInterval = 0
+  var keyUpdates: [DeviceHIDContactUpdate] = []
 
-  var totalDuration: TimeInterval { positions.reduce(duration + pause) { $0 + $1.delay } }
+  var updateCount: Int { keyUpdates.count + positions.count }
+
+  func update(at index: Int) -> DeviceHIDContactUpdate? {
+    guard index >= 0 else { return nil }
+    if keyUpdates.indices.contains(index) { return keyUpdates[index] }
+    let positionIndex = index - keyUpdates.count
+    guard positions.indices.contains(positionIndex) else { return nil }
+    let position = positions[positionIndex]
+    return DeviceHIDContactUpdate(contact: .touch(position.point, secondPoint: position.secondPoint), delay: position.delay)
+  }
+
+  var totalDuration: TimeInterval {
+    let keyDuration = keyUpdates.reduce(duration + pause) { $0 + $1.delay }
+    return positions.reduce(keyDuration) { $0 + $1.delay }
+  }
 }
 
 struct DeviceHIDPreparedTouch: Sendable {

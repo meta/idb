@@ -61,6 +61,7 @@ final class DeviceHIDTransport: Sendable {
   /// Called only after DeviceHIDRuntime.check has returned successfully.
   convenience init(deviceIdentifier: UUID, kind: Kind = .digitizer) {
     let state = Atomic(wrappedValue: State())
+    let keyboard = DeviceHIDKeyboardSender()
     self.init(
       acquire: { completion in
         let device = try FBObjCExceptionGuard.guarded {
@@ -203,6 +204,16 @@ final class DeviceHIDTransport: Sendable {
             case .position: throw DeviceHIDError.preparationFailed("A button contact cannot move")
             }
             try button.sendButton(page: .consumer, code: code, state: buttonState)
+          }
+        case let .keyboard(keys):
+          let button = try state.sync { state -> any HIDButton in
+            guard !state.retired, let button = state.button else { throw CancellationError() }
+            return button
+          }
+          try keyboard.transition(to: phase == .end ? [] : keys) { usage, down in
+            try FBObjCExceptionGuard.guarded {
+              try button.sendCustomButton(usagePage: 7, usageCode: Int(usage), state: down ? .down : .up)
+            }
           }
         }
       },

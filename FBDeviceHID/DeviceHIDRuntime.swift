@@ -132,6 +132,7 @@ enum DeviceHIDRuntime {
         "$s10CoreDevice12HIDUsageCodeVA2A12ConsumerPageVRszrlE15volumeIncrementACyAEGvgZ",
         "$s10CoreDevice12HIDUsageCodeVA2A12ConsumerPageVRszrlE15volumeDecrementACyAEGvgZ",
         "$s10CoreDevice9HIDButtonP10sendButton4page4code5stateyAA20HIDUsageStaticMemberVyqd__G_AA0I4CodeVyqd__GAA0C5StateOtKAA0I12PageProtocolRd__lFTj",
+        keyboardSymbol,
         "$s10CoreDevice9HIDButtonP11sendBarrieryyFTj",
         "$s10CoreDevice19DisplayInfoProtocolMp",
         "$s10CoreDevice19DisplayInfoProtocolP07displayD7UpdatesScsyAA0cD0Vs5Error_pGyYaKFTj",
@@ -230,8 +231,14 @@ enum DeviceHIDRuntime {
     return versions
   }
 
+  static let keyboardSymbol = "$s10CoreDevice9HIDButtonP16sendCustomButton9usagePage0G4Code5stateySi_SiAA0C5StateOtKFTj"
+
+  static func requiredSymbols(in image: Image, keyboard: Bool) -> [String] {
+    image.symbols.filter { keyboard || $0 != keyboardSymbol }
+  }
+
   /// Synchronous file/dyld work; the command invokes it on its native-work queue.
-  static func check() throws {
+  static func check(keyboard: Bool = false) throws {
     #if arch(arm64)
     let arm64 = true
     #else
@@ -256,7 +263,7 @@ enum DeviceHIDRuntime {
       unsafe try validateIdentity(loadedIdentity(address), image: image, installedVersions: versions, symbol: anchor)
     }
     for (image, versions) in installed {
-      for symbol in image.symbols {
+      for symbol in requiredSymbols(in: image, keyboard: keyboard) {
         let address = unsafe dlsym(UnsafeMutableRawPointer(bitPattern: -2), symbol)
         unsafe try validateIdentity(address.flatMap { unsafe loadedIdentity($0) }, image: image, installedVersions: versions, symbol: symbol)
       }

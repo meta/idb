@@ -257,15 +257,8 @@ final class DeviceHIDOperation: Sendable {
       contacts = []
     case .bounded(let input):
       live = nil
-      let first = DeviceHIDContactPlan(contact: input.contact, duration: input.duration ?? 0, positions: input.positions)
-      switch input {
-      case .touch(let touch):
-        expectedDisplay = touch.start.displaySnapshot
-        contacts = [DeviceHIDContactPlan(contact: first.contact, duration: first.duration, positions: first.positions, pause: touch.pause)] + touch.subsequent
-      case .button:
-        expectedDisplay = nil
-        contacts = [first]
-      }
+      expectedDisplay = input.displaySnapshot
+      contacts = input.contacts
     }
     self.live = live
     self.contacts = contacts
@@ -314,7 +307,7 @@ final class DeviceHIDOperation: Sendable {
         do {
           guard
             live != nil
-              || (contacts.reduce(0, { $0 + $1.positions.count + 2 }) <= DeviceHIDTouchSequence.maximumEvents
+              || (!contacts.isEmpty && contacts.reduce(0, { $0 + $1.updateCount + 2 }) <= DeviceHIDTouchSequence.maximumEvents
                 && totalDuration.isFinite && contacts.last?.pause == 0)
           else { throw DeviceHIDError.preparationFailed("The contact plan exceeds its count or duration bound") }
           for plan in contacts {
@@ -322,12 +315,22 @@ final class DeviceHIDOperation: Sendable {
             switch plan.contact {
             case let .touch(point, secondPoint):
               try Self.validate(point: point, duration: plan.duration, secondPoint: secondPoint)
-              guard plan.positions.allSatisfy({ ($0.secondPoint == nil) == (secondPoint == nil) }) else {
+              guard plan.keyUpdates.isEmpty, plan.positions.allSatisfy({ ($0.secondPoint == nil) == (secondPoint == nil) }) else {
                 throw DeviceHIDError.preparationFailed("A contact cannot change between one and two fingers")
               }
             case .button:
-              guard contacts.count == 1, plan.positions.isEmpty, plan.duration.isFinite, plan.duration >= 0 else {
+              guard contacts.count == 1, plan.updateCount == 0, plan.duration.isFinite, plan.duration >= 0 else {
                 throw DeviceHIDError.preparationFailed("A button plan must contain one bounded press")
+              }
+            case let .keyboard(keys):
+              guard plan.positions.isEmpty, plan.duration.isFinite, plan.duration >= 0,
+                !keys.isEmpty, Set(keys).count == keys.count, keys.allSatisfy(DeviceHIDKeySequence.supports)
+              else { throw DeviceHIDError.preparationFailed("Invalid keyboard contact") }
+              for update in plan.keyUpdates {
+                guard case let .keyboard(keys) = update.contact, !keys.isEmpty,
+                  Set(keys).count == keys.count, keys.allSatisfy(DeviceHIDKeySequence.supports),
+                  update.delay.isFinite, update.delay >= 0
+                else { throw DeviceHIDError.preparationFailed("Invalid keyboard transition") }
               }
             }
             for position in plan.positions { try Self.validate(point: position.point, duration: position.delay, secondPoint: position.secondPoint) }
@@ -491,7 +494,7 @@ final class DeviceHIDOperation: Sendable {
             actions.append(.input(.end))
           }
         } else if state.holdUntil.map({ self.clock() >= $0 }) == true {
-          if state.positionIndex < contacts[state.contactIndex].positions.count {
+          if state.positionIndex < contacts[state.contactIndex].updateCount {
             if !state.positionScheduled {
               state.positionScheduled = true
               actions.append(.input(.position))
@@ -907,10 +910,9 @@ final class DeviceHIDOperation: Sendable {
           guard let input = state.liveInput, input.call == .position else { return false }
           inputContact = .touch(input.point, secondPoint: nil)
         } else {
-          guard let plan, plan.positions.indices.contains(state.positionIndex) else { return false }
-          let position = plan.positions[state.positionIndex]
-          inputContact = .touch(position.point, secondPoint: position.secondPoint)
-          hold = position.delay
+          guard let plan, let update = plan.update(at: state.positionIndex) else { return false }
+          inputContact = update.contact
+          hold = update.delay
         }
         state.lastAdmittedContact = inputContact
       case .end:

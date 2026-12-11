@@ -48,6 +48,12 @@ struct DeviceHIDRuntimeTests {
     }.map { String($0.dropFirst()) }
   }
 
+  @Test func touchPreflightDoesNotRequireTheKeyboardEntryPoint() throws {
+    let image = try #require(DeviceHIDRuntime.images.first { $0.name == "CoreDevice" })
+    #expect(!DeviceHIDRuntime.requiredSymbols(in: image, keyboard: false).contains(DeviceHIDRuntime.keyboardSymbol))
+    #expect(DeviceHIDRuntime.requiredSymbols(in: image, keyboard: true).contains(DeviceHIDRuntime.keyboardSymbol))
+  }
+
   @Test func catalogueRecognizesAssociatedTypeManglings() {
     #expect(Self.coreDeviceSymbol(in: "(undefined) weak external _$s12ProtocolType10CoreDevice0D10CapabilityPTl (from CoreDevice)") == "$s12ProtocolType10CoreDevice0D10CapabilityPTl")
     #expect(Self.coreDeviceSymbol(in: "(undefined) weak external _$s10CoreDevice12HIDDigitizerMp (from CoreDevice)") == "$s10CoreDevice12HIDDigitizerMp")

@@ -71,6 +71,7 @@ exports:
       - '_$s10CoreDevice12HIDUsageCodeVA2A12ConsumerPageVRszrlE15volumeIncrementACyAEGvgZ'
       - '_$s10CoreDevice12HIDUsageCodeVA2A12ConsumerPageVRszrlE15volumeDecrementACyAEGvgZ'
       - '_$s10CoreDevice9HIDButtonP10sendButton4page4code5stateyAA20HIDUsageStaticMemberVyqd__G_AA0I4CodeVyqd__GAA0C5StateOtKAA0I12PageProtocolRd__lFTj'
+      - '_$s10CoreDevice9HIDButtonP16sendCustomButton9usagePage0G4Code5stateySi_SiAA0C5StateOtKFTj'
       - '_$s10CoreDevice9HIDButtonP11sendBarrieryyFTj'
       - '_$s10CoreDevice19DisplayInfoProtocolMp'
       - '_$s10CoreDevice19DisplayInfoProtocolP07displayD7UpdatesScsyAA0cD0Vs5Error_pGyYaKFTj'

@@ -51,6 +51,7 @@ final class DeviceHIDFixture: Sendable {
     var secondPoints: [CGPoint?] = []
     var calls: [String: Int] = [:]
     var buttons: [DeviceHIDButton] = []
+    var keys: [[UInt32]] = []
     var acquisition: (@Sendable (Result<DeviceHIDAssertion, any Error>) -> Void)?
     var factory: (@Sendable (Result<Void, any Error>) -> Void)?
     var invalidated: (@Sendable () -> Void)?
@@ -132,6 +133,7 @@ final class DeviceHIDFixture: Sendable {
             state.points.append(point)
             state.secondPoints.append(secondPoint)
           case let .button(button): state.buttons.append(button)
+          case let .keyboard(keys): state.keys.append(keys)
           }
         }
         switch phase {
