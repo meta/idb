@@ -16,7 +16,10 @@ enum DeviceHIDRequest {
   case button(DeviceButtonRequest)
   case keys(DeviceHIDKeySequence)
 
-  static func read<S: AsyncSequence>(from requests: S) async throws -> Self where S.Element == Idb_HIDEvent {
+  static func read<S: AsyncSequence>(
+    from requests: S,
+    resolveText: (String, String?) async throws -> DeviceHIDKeySequence = { try .text($0, layout: $1) }
+  ) async throws -> Self where S.Element == Idb_HIDEvent {
     var messages: [Idb_HIDEvent] = []
     try Task.checkCancellation()
     for try await message in requests {
@@ -29,7 +32,9 @@ enum DeviceHIDRequest {
     try Task.checkCancellation()
     do {
       if messages.count == 1, case let .text(text)? = messages.first?.event {
-        return .keys(try DeviceHIDKeySequence.text(text.text, layout: text.layout.isEmpty ? nil : text.layout))
+        let sequence = try await resolveText(text.text, text.layout.isEmpty ? nil : text.layout)
+        try Task.checkCancellation()
+        return .keys(sequence)
       }
       if messages.contains(where: { message in
         if case .text = message.event { return true }

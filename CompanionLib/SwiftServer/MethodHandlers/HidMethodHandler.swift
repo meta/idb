@@ -34,9 +34,15 @@ struct HidMethodHandler {
     let simulator = Result { try target.simulator() }
     let commandExecutor = commandExecutor
     let deviceHID = (target as? Device)?.hid
+    let deviceVersion = (target as? Device)?.osVersion.versionString ?? ""
     try await withRPCCancellation(context.cancellation) {
       if let deviceHID {
-        switch try await DeviceHIDRequest.read(from: requestStream) {
+        switch try await DeviceHIDRequest.read(
+          from: requestStream,
+          resolveText: { text, layout in
+            try await DeviceKeyboardTyping.sequence(for: text, layout: layout, version: deviceVersion)
+          })
+        {
         case let .touch(sequence):
           try await deviceHID.touch(sequence)
         case let .button(request):

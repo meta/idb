@@ -247,6 +247,8 @@ The keyboard `dtuhidd` sends digitizer-service keys from is a software keyboard,
 
 A key press carries a key's position, not a character: the guest decides what the key types from the hardware keyboard layout of the app receiving it. `simulator.keyboard.typingEvent(for:layout:)` therefore builds the key presses for text from the same layout data the guest uses, which ships in the Simulator runtime, including option-layer characters and dead-key sequences. It reads the active layout from the Simulator's keyboard settings unless one is named, and throws before anything is sent if the layout cannot type the text. An app keeps the layout it was launched with, so the settings describe an app launched since they last changed.
 
+A Globe switch can change the visible software keyboard while the app still interprets injected keys with the previous layout. Dismissing the keyboard and refocusing the same text view is not a reliable layout refresh. Relaunch after a layout change and verify a short key probe before relying on the new layout; the visible keyboard and input-language identifier alone do not establish injected-key interpretation.
+
 An operation that fails or is cancelled releases what it still holds. If that release or the drain after it fails too, the operation throws `SimulatorHIDError.cleanupFailed` with both the error that ended it and the cleanup failures; otherwise it rethrows the error that ended it.
 
 ### Apple Watch controls
