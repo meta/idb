@@ -49,6 +49,7 @@ class BuildPyCommand(setuptools.command.build_py.build_py):
             "grpc_tools.protoc",
             "--proto_path={}".format(proto_file.parent),
             "--python_out={}".format(output_dir),
+            "--pyi_out={}".format(output_dir),
             "--python_grpc_out={}".format(output_dir),
         ] + [str(proto_file)]
         # Needs to be imported after setuptools has ensured grpcio-tools is
@@ -112,7 +113,7 @@ setuptools.setup(
         # baked into the pb2 modules generated at build time.
         "protobuf >= 7.35.1",
     ],
-    setup_requires=["grpcio-tools >= 1.29.0", "grpclib >= 0.3.2"],
+    setup_requires=["grpcio-tools >= 1.49.0", "grpclib >= 0.3.2"],
     entry_points={"console_scripts": ["idb = idb.cli.main:main"]},
     python_requires=">=3.10",
     cmdclass={"build_py": BuildPyCommand},
