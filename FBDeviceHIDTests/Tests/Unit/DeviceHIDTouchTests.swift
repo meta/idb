@@ -189,7 +189,7 @@ struct DeviceHIDTouchTests {
 
   @Test func allPointsAndCombinedHoldAreValidatedBeforeStart() async {
     for positions in [
-      [DeviceHIDPosition(point: CGPoint(x: 1, y: 0.5), delay: 0)],
+      [DeviceHIDPosition(point: CGPoint(x: 1.1, y: 0.5), delay: 0)],
       [DeviceHIDPosition(point: CGPoint(x: 0.5, y: 0.5), delay: .nan)],
       [DeviceHIDPosition(point: CGPoint(x: 0.5, y: 0.5), delay: 4)],
     ] {

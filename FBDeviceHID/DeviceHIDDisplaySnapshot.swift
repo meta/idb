@@ -9,7 +9,18 @@ import CoreGraphics
 import Foundation
 
 struct DeviceHIDDisplaySnapshot: Sendable {
-  enum Orientation: Equatable, Sendable { case portrait, faceUp, unsupported }
+  enum Orientation: Equatable, Sendable {
+    case portrait, portraitUpsideDown, landscapeLeft, landscapeRight, faceUp, faceDown, unsupported
+  }
+
+  enum Rotation: String, Sendable {
+    case upright = "rot0"
+    case clockwise = "rot90"
+    case upsideDown = "rot180"
+    case counterclockwise = "rot270"
+
+    var isQuarterTurn: Bool { self == .clockwise || self == .counterclockwise }
+  }
 
   struct Display: Equatable, Sendable {
     var identifier: UInt32
@@ -20,6 +31,13 @@ struct DeviceHIDDisplaySnapshot: Sendable {
     var pointScale: Double
     var nativeOrientation: String
     var currentOrientation: String
+
+    func rotation() throws -> Rotation {
+      guard let rotation = Rotation(rawValue: currentOrientation) else {
+        throw DeviceHIDError.preparationFailed("Physical touch requires a recognized current display rotation")
+      }
+      return rotation
+    }
   }
 
   var displays: [Display]
@@ -31,10 +49,10 @@ struct DeviceHIDDisplaySnapshot: Sendable {
     guard displays.count <= 64, Set(displays.map(\.identifier)).count == displays.count,
       primary.count == 1, let display = primary.first, display.identifier > 0, display.integrated
     else { throw DeviceHIDError.preparationFailed("Expected complete, unique display metadata with one primary integrated display") }
-    guard display.bounds.origin == .zero,
-      display.nativeOrientation == "rot0", display.currentOrientation == "rot0",
-      nonFlatOrientation == .portrait, orientation == .portrait || orientation == .faceUp
-    else { throw DeviceHIDError.preparationFailed("Physical taps require a portrait display basis") }
+    guard display.bounds.origin == .zero, display.nativeOrientation == "rot0"
+    else { throw DeviceHIDError.preparationFailed("Physical touch requires an unrotated native display basis") }
+    _ = try display.rotation()
+    try validatePosture()
     let width = display.bounds.size.width
     let height = display.bounds.size.height
     let scale = display.pointScale
@@ -44,6 +62,19 @@ struct DeviceHIDDisplaySnapshot: Sendable {
       width / scale >= 1, height / scale >= 1, display.nativeSize == display.bounds.size
     else { throw DeviceHIDError.preparationFailed("Expected matching pixel bounds/native size and a positive point scale") }
     return display
+  }
+
+  private func validatePosture() throws {
+    guard let nonFlatOrientation,
+      [.portrait, .portraitUpsideDown, .landscapeLeft, .landscapeRight].contains(nonFlatOrientation),
+      orientation == nonFlatOrientation || orientation == .faceUp || orientation == .faceDown
+    else { throw DeviceHIDError.preparationFailed("Physical touch requires a known, consistent non-flat orientation") }
+  }
+
+  func orientedPixelSize() throws -> CGSize {
+    let display = try primaryDisplay()
+    let size = display.bounds.size
+    return try display.rotation().isQuarterTurn ? CGSize(width: size.height, height: size.width) : size
   }
 
   func validatePreparation(against prepared: DeviceHIDDisplaySnapshot) throws {

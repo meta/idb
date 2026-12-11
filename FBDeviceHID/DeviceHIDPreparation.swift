@@ -204,14 +204,22 @@ enum DeviceHIDPreparation {
     let width: Double
     let height: Double
     let scale: Double
+    let rotation: DeviceHIDDisplaySnapshot.Rotation
 
     func normalize(_ point: CGPoint) throws -> CGPoint {
       let x = Double(point.x)
       let y = Double(point.y)
-      guard x.isFinite, y.isFinite, x >= 0, y >= 0, x * scale < width, y * scale < height else {
-        throw DeviceHIDError.preparationFailed("Tap coordinates must be inside the display's point bounds")
+      let pointWidth = (rotation.isQuarterTurn ? height : width) / scale
+      let pointHeight = (rotation.isQuarterTurn ? width : height) / scale
+      guard x.isFinite, y.isFinite, x >= 0, y >= 0, x <= pointWidth, y <= pointHeight else {
+        throw DeviceHIDError.preparationFailed("Touch coordinates must be inside the oriented display's point bounds")
       }
-      return CGPoint(x: x * scale / width, y: y * scale / height)
+      switch rotation {
+      case .upright: return CGPoint(x: x * scale / width, y: y * scale / height)
+      case .upsideDown: return CGPoint(x: 1 - x * scale / width, y: 1 - y * scale / height)
+      case .clockwise: return CGPoint(x: y * scale / width, y: 1 - x * scale / height)
+      case .counterclockwise: return CGPoint(x: 1 - y * scale / width, y: x * scale / height)
+      }
     }
   }
 
@@ -239,13 +247,17 @@ enum DeviceHIDPreparation {
       orientation: displayOrientation(displays.result.orientation.currentDeviceOrientation),
       nonFlatOrientation: displayOrientation(displays.result.orientation.currentDeviceNonFlatOrientation))
     let primary = try snapshot.primaryDisplay()
-    return Geometry(identifier: identifier, snapshot: snapshot, width: primary.bounds.size.width, height: primary.bounds.size.height, scale: primary.pointScale)
+    return Geometry(identifier: identifier, snapshot: snapshot, width: primary.bounds.size.width, height: primary.bounds.size.height, scale: primary.pointScale, rotation: try primary.rotation())
   }
 
   private static func displayOrientation(_ value: String) -> DeviceHIDDisplaySnapshot.Orientation {
     switch value {
     case "portrait": return .portrait
+    case "portraitUpsideDown": return .portraitUpsideDown
+    case "landscapeLeft": return .landscapeLeft
+    case "landscapeRight": return .landscapeRight
     case "faceUp": return .faceUp
+    case "faceDown": return .faceDown
     default: return .unsupported
     }
   }

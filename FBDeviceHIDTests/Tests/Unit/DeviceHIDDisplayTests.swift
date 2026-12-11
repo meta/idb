@@ -940,7 +940,7 @@ struct DeviceHIDDisplayTests {
     case "primary-origin": observed.displays[0].bounds.origin.x = 1
     case "primary-native-size": observed.displays[0].nativeSize.height += 1
     case "primary-scale": observed.displays[0].pointScale = .nan
-    case "primary-rotation": observed.displays[0].currentOrientation = "rot90"
+    case "primary-rotation": observed.displays[0].currentOrientation = "unrecognized"
     default: observed.orientation = .unsupported
     }
     #expect(throws: DeviceHIDError.self) { try observed.primaryDisplay() }

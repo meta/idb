@@ -5,14 +5,49 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import CoreGraphics
 import Darwin
 import FBControlCore
 @testable import FBDeviceHID
 import Foundation
+import IDBConcurrency
 import Testing
 
 @Suite
 struct DeviceHIDPreparationTests {
+  struct DisplayBasis: Sendable {
+    let rotation: String
+    let pointSize: CGSize
+    let origin: CGPoint
+    let xEdge: CGPoint
+    let yEdge: CGPoint
+
+    var pixels: CGSize { CGSize(width: pointSize.width * 3, height: pointSize.height * 3) }
+    var evenPixels: CGSize {
+      let size = pixels
+      return CGSize(width: size.width + size.width.truncatingRemainder(dividingBy: 2), height: size.height + size.height.truncatingRemainder(dividingBy: 2))
+    }
+
+    func expectedPoint(_ point: CGPoint) -> CGPoint {
+      let x = point.x / pointSize.width
+      let y = point.y / pointSize.height
+      return CGPoint(
+        x: origin.x + x * (xEdge.x - origin.x) + y * (yEdge.x - origin.x),
+        y: origin.y + x * (xEdge.y - origin.y) + y * (yEdge.y - origin.y))
+    }
+
+    var corners: [CGPoint] {
+      [.zero, CGPoint(x: pointSize.width, y: 0), CGPoint(x: 0, y: pointSize.height), CGPoint(x: pointSize.width, y: pointSize.height)]
+    }
+  }
+
+  static let displayBases: [DisplayBasis] = [
+    .init(rotation: "rot0", pointSize: CGSize(width: 393, height: 852), origin: .zero, xEdge: CGPoint(x: 1, y: 0), yEdge: CGPoint(x: 0, y: 1)),
+    .init(rotation: "rot90", pointSize: CGSize(width: 852, height: 393), origin: CGPoint(x: 0, y: 1), xEdge: .zero, yEdge: CGPoint(x: 1, y: 1)),
+    .init(rotation: "rot180", pointSize: CGSize(width: 393, height: 852), origin: CGPoint(x: 1, y: 1), xEdge: CGPoint(x: 0, y: 1), yEdge: CGPoint(x: 1, y: 0)),
+    .init(rotation: "rot270", pointSize: CGSize(width: 852, height: 393), origin: CGPoint(x: 1, y: 0), xEdge: CGPoint(x: 1, y: 1), yEdge: .zero),
+  ]
+
   @Test(arguments: ["642.15", "651.13.5", "652.0.0"])
   func preparesButtonIdentityWithoutDisplayQuery(version: String) async throws {
     let (details, displays) = try metadata(orientation: "landscapeLeft", version: version)
@@ -59,7 +94,7 @@ struct DeviceHIDPreparationTests {
     }
     #expect(abs(secondStart.x - 200.0 / 393) < 1e-12)
     #expect(abs(prepared.subsequent[0].positions[0].point.y - 700.0 / 852) < 1e-12)
-    let outside = try DeviceHIDTouchSequence([.down(x: 100, y: 200), .up(x: 100, y: 200), .down(x: 200, y: 400), .move(x: 393, y: 400), .up(x: 393, y: 400)])
+    let outside = try DeviceHIDTouchSequence([.down(x: 100, y: 200), .up(x: 100, y: 200), .down(x: 200, y: 400), .move(x: 394, y: 400), .up(x: 394, y: 400)])
     #expect(throws: DeviceHIDError.self) {
       try DeviceHIDPreparation.decodeTouch(details: details, displays: displays, udid: "test-phone", sequence: outside)
     }
@@ -84,13 +119,13 @@ struct DeviceHIDPreparationTests {
     #expect(throws: DeviceHIDError.self) {
       try DeviceHIDPreparation.decodeTouch(details: details, displays: displays, udid: "test-phone", sequence: outside)
     }
-    let (_, landscape) = try metadata(orientation: "landscapeLeft")
+    let (_, inconsistent) = try metadata(orientation: "landscapeLeft", nonFlatOrientation: "portrait")
     #expect(throws: DeviceHIDError.self) {
-      try DeviceHIDPreparation.decodeTouch(details: details, displays: landscape, udid: "test-phone", sequence: sequence)
+      try DeviceHIDPreparation.decodeTouch(details: details, displays: inconsistent, udid: "test-phone", sequence: sequence)
     }
   }
 
-  @Test(arguments: ["portrait", "faceUp"])
+  @Test(arguments: ["portrait", "faceUp", "faceDown"])
   func normalizesDisplayPoints(orientation: String) throws {
     let (details, displays) = try metadata(orientation: orientation)
     let prepared = try decode(details, displays)
@@ -98,6 +133,223 @@ struct DeviceHIDPreparationTests {
     #expect(abs(prepared.point.y - 200.0 / 852) < 1e-12)
     #expect(prepared.duration == 0.15)
     #expect(prepared.deviceIdentifier.uuidString == "00000000-0000-0000-0000-000000000001")
+  }
+
+  @Test(arguments: Self.displayBases)
+  func mapsCurrentDisplayPointsToTheNativePanel(_ basis: DisplayBasis) throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    let bounded = try decode(details, displays)
+    let live = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    let point = CGPoint(x: 100, y: 200)
+    expectPoint(bounded.point, basis.expectedPoint(point))
+    expectPoint(try live.normalize(point), basis.expectedPoint(point))
+    #expect(live.displaySnapshot.displays == bounded.displaySnapshot.displays)
+  }
+
+  @Test(arguments: ["portrait", "portraitUpsideDown", "landscapeLeft", "landscapeRight", "faceUp", "faceDown"])
+  func displayRotationIsIndependentOfPhysicalPosture(_ posture: String) throws {
+    let point = CGPoint(x: 100, y: 200)
+    for basis in Self.displayBases {
+      let (details, displays) = try metadata(orientation: posture, displayRotation: basis.rotation)
+      let live = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+      let bounded = try decode(details, displays)
+      expectPoint(bounded.point, basis.expectedPoint(point))
+      expectPoint(try live.normalize(point), basis.expectedPoint(point))
+      let (_, portraitPosture) = try metadata(displayRotation: basis.rotation)
+      let sameDisplay = try DeviceHIDPreparation.decodeLive(details: details, displays: portraitPosture, udid: "test-phone")
+      try live.displaySnapshot.validate(against: sameDisplay.displaySnapshot)
+      try live.displaySnapshot.validatePreparation(against: sameDisplay.displaySnapshot)
+    }
+  }
+
+  @Test(arguments: ["", "unrecognized"])
+  func rejectsUnknownDisplayRotation(_ rotation: String) throws {
+    let (details, displays) = try metadata(displayRotation: rotation)
+    #expect(throws: DeviceHIDError.self) {
+      try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    }
+  }
+
+  @Test(arguments: Self.displayBases)
+  func mapsSwipePinchAndSequentialContactsUsingOneBasis(_ basis: DisplayBasis) throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    let sequences = [
+      try DeviceHIDTouchSequence.swipe(100, yStart: 200, xEnd: 250, yEnd: 300, delta: 10, duration: 0.3),
+      try DeviceHIDTouchSequence.pinch(x: 200, y: 250, scale: 1.5, duration: 0.3, radius: 40),
+      try DeviceHIDTouchSequence([
+        .down(x: 100, y: 200), .move(x: 150, y: 250), .up(x: 150, y: 250), .delay(0.1),
+        .down(x: 200, y: 300), .move(x: 250, y: 320), .up(x: 250, y: 320),
+      ]),
+    ]
+    for sequence in sequences {
+      let prepared = try DeviceHIDPreparation.decodeTouch(details: details, displays: displays, udid: "test-phone", sequence: sequence)
+      let plans = [DeviceHIDContactPlan(contact: .touch(prepared.start.point, secondPoint: prepared.start.secondPoint), duration: prepared.start.duration ?? 0, positions: prepared.positions, pause: prepared.pause)] + prepared.subsequent
+      #expect(plans.count == sequence.contacts.count)
+      for (source, plan) in zip(sequence.contacts, plans) {
+        let first = try #require(source.positions.first)
+        guard case let .touch(point, secondPoint) = plan.contact else {
+          Issue.record("Expected a touch contact")
+          continue
+        }
+        expectPoint(point, basis.expectedPoint(first.point))
+        if let second = first.secondPoint {
+          expectPoint(try #require(secondPoint), basis.expectedPoint(second))
+        } else {
+          #expect(secondPoint == nil)
+        }
+        #expect(plan.duration == first.delay)
+        #expect(plan.pause == source.pause)
+        #expect(plan.positions.count == source.positions.count - 1)
+        for (position, original) in zip(plan.positions, source.positions.dropFirst()) {
+          expectPoint(position.point, basis.expectedPoint(original.point))
+          #expect(position.delay == original.delay)
+          if let second = original.secondPoint {
+            expectPoint(try #require(position.secondPoint), basis.expectedPoint(second))
+          } else {
+            #expect(position.secondPoint == nil)
+          }
+        }
+      }
+    }
+  }
+
+  @Test(arguments: Self.displayBases)
+  func usesOrientedInclusiveExtentsWithoutClamping(_ basis: DisplayBasis) throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    let live = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    for corner in basis.corners { expectPoint(try live.normalize(corner), basis.expectedPoint(corner)) }
+    let width = basis.pointSize.width
+    let height = basis.pointSize.height
+    for point in [CGPoint(x: -0.1, y: 0), CGPoint(x: width + 0.1, y: 0), CGPoint(x: 0, y: height + 0.1), CGPoint(x: Double.nan, y: 0), CGPoint(x: 0, y: Double.infinity)] {
+      #expect(throws: DeviceHIDError.self) { try live.normalize(point) }
+    }
+  }
+
+  @Test(arguments: Self.displayBases)
+  func normalizedViewerUsesOrientedPixelsAndTheSameTransform(_ basis: DisplayBasis) throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    let prepared = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    let pixels = basis.pixels
+    #expect(try prepared.displaySnapshot.orientedPixelSize() == pixels)
+    let point = CGPoint(x: basis.pointSize.width * 0.25, y: basis.pointSize.height * 0.75)
+    for frame in [pixels, basis.evenPixels] {
+      let normalized = try prepared.using(.normalized(expectedPixels: frame))
+      expectPoint(try normalized.normalize(CGPoint(x: 0.25, y: 0.75)), basis.expectedPoint(point))
+      let lastPixel = CGPoint(x: (pixels.width - 1) / 3, y: (pixels.height - 1) / 3)
+      expectPoint(try normalized.normalize(CGPoint(x: 1, y: 1)), basis.expectedPoint(lastPixel))
+    }
+    for frame in [CGSize(width: pixels.height, height: pixels.width), CGSize(width: pixels.width + 2, height: pixels.height), CGSize(width: pixels.width, height: pixels.height - 1)] {
+      #expect(throws: DeviceHIDError.self) { try prepared.using(.normalized(expectedPixels: frame)) }
+    }
+  }
+
+  @Test(arguments: Self.displayBases, ["faceUp", "faceDown"])
+  func flatPosturePreservesDisplayBasisAndDisplayRotationChangesInvalidateIt(_ basis: DisplayBasis, _ posture: String) throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    let initial = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    let (_, flatDisplays) = try metadata(orientation: posture, displayRotation: basis.rotation)
+    let flat = try DeviceHIDPreparation.decodeLive(details: details, displays: flatDisplays, udid: "test-phone")
+    expectPoint(try flat.normalize(CGPoint(x: 100, y: 200)), try initial.normalize(CGPoint(x: 100, y: 200)))
+    try flat.displaySnapshot.validatePreparation(against: initial.displaySnapshot)
+    try flat.displaySnapshot.validate(against: initial.displaySnapshot)
+    for changed in Self.displayBases where changed.rotation != basis.rotation {
+      let (_, changedDisplays) = try metadata(displayRotation: changed.rotation)
+      let next = try DeviceHIDPreparation.decodeLive(details: details, displays: changedDisplays, udid: "test-phone")
+      #expect(throws: DeviceHIDError.self) { try next.displaySnapshot.validatePreparation(against: initial.displaySnapshot) }
+      #expect(throws: DeviceHIDError.self) { try next.displaySnapshot.validate(against: initial.displaySnapshot) }
+    }
+  }
+
+  @Test(arguments: ["portraitUpsideDown", "landscapeLeft", "landscapeRight"])
+  func rejectsInconsistentPhysicalPosture(_ nonFlat: String) throws {
+    let (details, displays) = try metadata(nonFlatOrientation: nonFlat)
+    #expect(throws: DeviceHIDError.self) {
+      try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    }
+  }
+
+  @Test(arguments: Self.displayBases)
+  func orientedCornersReachBoundedNativeInput(_ basis: DisplayBasis) async throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    for point in basis.corners {
+      let sequence = try DeviceHIDTouchSequence.tap(x: point.x, y: point.y)
+      let prepared = try DeviceHIDPreparation.decodeTouch(details: details, displays: displays, udid: "test-phone", sequence: sequence)
+      let fixture = DeviceHIDFixture()
+      let transport = observedTransport(fixture, snapshot: prepared.start.displaySnapshot)
+      let outcome = await DeviceHIDOperation(transport: transport, input: .touch(prepared), quarantine: {}).run()
+      #expect(outcome.error == nil)
+      #expect(!outcome.uncertain)
+      #expect(fixture.events.count("start") == 1)
+      #expect(fixture.events.count("end") == 1)
+      expectPoints(fixture.state.wrappedValue.points, [basis.expectedPoint(point), basis.expectedPoint(point)])
+    }
+  }
+
+  @Test(arguments: Self.displayBases)
+  func orientedCornersReachLiveNativeInput(_ basis: DisplayBasis) async throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    let prepared = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    for point in basis.corners {
+      let fixture = LiveHIDFixture(initial: prepared.displaySnapshot)
+      let operation = fixture.operation(prepared: prepared)
+      try await fixture.withOperation(operation) { run in
+        try await operation.waitUntilReady()
+        try await operation.sendLive(.down(x: point.x, y: point.y))
+        try await operation.sendLive(.up(x: point.x, y: point.y))
+        #expect((await run.value).error == nil)
+        #expect(fixture.events.count("start") == 1)
+        #expect(fixture.events.count("end") == 1)
+        expectPoints(fixture.native.state.wrappedValue.points, [basis.expectedPoint(point), basis.expectedPoint(point)])
+        await fixture.expectRetired()
+      }
+    }
+  }
+
+  @Test(arguments: Self.displayBases)
+  func normalizedViewerSamplesReachLiveNativeInput(_ basis: DisplayBasis) async throws {
+    let (details, displays) = try metadata(displayRotation: basis.rotation)
+    let prepared = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    for frame in [basis.pixels, basis.evenPixels] {
+      let viewer = try prepared.using(.normalized(expectedPixels: frame))
+      let fixture = LiveHIDFixture(initial: viewer.displaySnapshot)
+      let operation = fixture.operation(prepared: viewer)
+      try await fixture.withOperation(operation) { run in
+        try await operation.waitUntilReady()
+        try await operation.sendLive(.down(x: 0, y: 0))
+        try await operation.sendLive(.move(x: 0.25, y: 0.75))
+        try await operation.sendLive(.move(x: 1, y: 1))
+        try await operation.sendLive(.up(x: 1, y: 1))
+        #expect((await run.value).error == nil)
+        #expect(fixture.events.count("start") == 1)
+        #expect(fixture.events.count("position") == 2)
+        #expect(fixture.events.count("end") == 1)
+        let interior = CGPoint(x: basis.pointSize.width * 0.25, y: basis.pointSize.height * 0.75)
+        let edge = CGPoint(x: (basis.pixels.width - 1) / 3, y: (basis.pixels.height - 1) / 3)
+        expectPoints(fixture.native.state.wrappedValue.points, [basis.origin, basis.expectedPoint(interior), basis.expectedPoint(edge), basis.expectedPoint(edge)])
+        await fixture.expectRetired()
+      }
+    }
+  }
+
+  private func observedTransport(_ fixture: DeviceHIDFixture, snapshot: DeviceHIDDisplaySnapshot) -> DeviceHIDTransport {
+    let base = fixture.transport
+    return DeviceHIDTransport(
+      acquire: base.acquire, makeCapability: base.makeCapability,
+      observeDisplays: { receive, completion in
+        receive(snapshot)
+        return { completion(.success(())) }
+      },
+      send: base.send, barrier: base.barrier, discard: base.discard)
+  }
+
+  private func expectPoints(_ observed: [CGPoint], _ expected: [CGPoint]) {
+    #expect(observed.count == expected.count)
+    for (point, target) in zip(observed, expected) { expectPoint(point, target) }
+  }
+
+  private func expectPoint(_ observed: CGPoint, _ expected: CGPoint) {
+    #expect(abs(observed.x - expected.x) < 1e-12)
+    #expect(abs(observed.y - expected.y) < 1e-12)
   }
 
   @Test
@@ -155,7 +407,7 @@ struct DeviceHIDPreparationTests {
     #expect(throws: (any Error).self) { try decode(details, duplicates) }
   }
 
-  @Test(arguments: ["unknown", "faceDown", "landscapeLeft", "portraitUpsideDown"])
+  @Test(arguments: ["unknown", "unrecognized"])
   func rejectsUnverifiedOrientation(orientation: String) throws {
     let (details, displays) = try metadata(orientation: orientation)
     #expect(throws: (any Error).self) { try decode(details, displays) }
@@ -164,7 +416,7 @@ struct DeviceHIDPreparationTests {
   @Test
   func rejectsOutsidePointsAndInvalidDurations() throws {
     let (details, displays) = try metadata()
-    for (x, y) in [(-1.0, 0.0), (393, 0), (0, 852), (.nan, 0), (0, .infinity)] {
+    for (x, y) in [(-1.0, 0.0), (394, 0), (0, 853), (.nan, 0), (0, .infinity)] {
       #expect(throws: (any Error).self) { try decode(details, displays, x: x, y: y) }
     }
     for duration in [-1.0, Double.nan, .infinity] {
@@ -478,7 +730,7 @@ struct DeviceHIDPreparationTests {
   }
 
   private func metadata(
-    orientation: String = "portrait", arguments: [String] = ["--device", "test-phone"],
+    orientation: String = "portrait", nonFlatOrientation: String? = nil, displayRotation: String = "rot0", arguments: [String] = ["--device", "test-phone"],
     version: String = "651.13.5", jsonVersion: Int = 5, outcome: String = "success",
     count: Int = 1, primaryCount: Int = 1, width: Double = 1179, height: Double = 2556,
     scale: Double = 3, duplicateIDs: Bool = false
@@ -494,12 +746,12 @@ struct DeviceHIDPreparationTests {
       [
         "displayId": duplicateIDs ? 1 : index + 1, "primary": index < primaryCount,
         "type": ["integrated": [String: String]()], "bounds": [[0, 0], [width, height]],
-        "nativeSize": [width, height], "pointScale": scale, "currentOrientation": "rot0", "nativeOrientation": "rot0",
+        "nativeSize": [width, height], "pointScale": scale, "currentOrientation": displayRotation, "nativeOrientation": "rot0",
       ]
     }
     let displays: [String: Any] = [
       "info": info("displays"),
-      "result": ["displays": candidates, "orientation": ["currentDeviceOrientation": orientation, "currentDeviceNonFlatOrientation": "portrait"]],
+      "result": ["displays": candidates, "orientation": ["currentDeviceOrientation": orientation, "currentDeviceNonFlatOrientation": nonFlatOrientation ?? (["faceUp", "faceDown"].contains(orientation) ? "portrait" : orientation)]],
     ]
     return (try JSONSerialization.data(withJSONObject: details), try JSONSerialization.data(withJSONObject: displays))
   }

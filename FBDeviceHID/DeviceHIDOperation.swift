@@ -285,7 +285,7 @@ final class DeviceHIDOperation: Sendable {
   }
 
   static func validate(point: CGPoint, duration: TimeInterval?, secondPoint: CGPoint? = nil) throws {
-    guard point.x.isFinite, point.y.isFinite, point.x >= 0, point.x < 1, point.y >= 0, point.y < 1 else {
+    guard point.x.isFinite, point.y.isFinite, point.x >= 0, point.x <= 1, point.y >= 0, point.y <= 1 else {
       throw DeviceHIDError.preparationFailed("The normalized point must be finite and inside the display")
     }
     if let duration, !duration.isFinite || duration < 0 {

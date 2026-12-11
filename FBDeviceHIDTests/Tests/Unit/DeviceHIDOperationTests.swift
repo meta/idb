@@ -211,7 +211,7 @@ struct DeviceHIDOperationTests {
     #expect(fixture.events.count("start") == 0)
   }
 
-  @Test(arguments: [CGPoint(x: -0.1, y: 0.5), CGPoint(x: 1, y: 0.5), CGPoint(x: 0.5, y: .nan)])
+  @Test(arguments: [CGPoint(x: -0.1, y: 0.5), CGPoint(x: 1.1, y: 0.5), CGPoint(x: 0.5, y: .nan)])
   func invalidNormalizedPointNeverAcquiresAnAssertion(_ point: CGPoint) async {
     let fixture = DeviceHIDFixture()
     let operation = DeviceHIDOperation(

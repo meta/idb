@@ -29,17 +29,18 @@ struct DeviceHIDLivePreparation: Sendable {
   func using(_ coordinates: DeviceHIDLiveCoordinates) throws -> Self {
     guard case .normalized(let expected) = coordinates else { return self }
     let display = try displaySnapshot.primaryDisplay()
-    guard Self.matchesFrameAxis(expected.width, native: display.bounds.width),
-      Self.matchesFrameAxis(expected.height, native: display.bounds.height)
-    else { throw DeviceHIDError.preparationFailed("The viewer frame does not match the prepared portrait display") }
+    let pixels = try displaySnapshot.orientedPixelSize()
+    guard Self.matchesFrameAxis(expected.width, native: pixels.width),
+      Self.matchesFrameAxis(expected.height, native: pixels.height)
+    else { throw DeviceHIDError.preparationFailed("The viewer frame does not match the prepared oriented display") }
     // Edge clamping and parity rounding each bound error to one native pixel per
     // axis (1/pointScale points); this native-basis transform infers no padding side.
     return Self(deviceIdentifier: deviceIdentifier, displaySnapshot: displaySnapshot) { point in
       guard point.x.isFinite, point.y.isFinite, (0...1).contains(point.x), (0...1).contains(point.y) else {
         throw DeviceHIDError.liveProtocol("Normalized touch coordinates must be finite and in 0...1")
       }
-      let x = min(point.x * display.bounds.width, display.bounds.width - 1) / display.pointScale
-      let y = min(point.y * display.bounds.height, display.bounds.height - 1) / display.pointScale
+      let x = min(point.x * pixels.width, pixels.width - 1) / display.pointScale
+      let y = min(point.y * pixels.height, pixels.height - 1) / display.pointScale
       return try normalize(CGPoint(x: x, y: y))
     }
   }

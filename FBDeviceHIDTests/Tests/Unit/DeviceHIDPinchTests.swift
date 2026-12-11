@@ -138,7 +138,7 @@ struct DeviceHIDPinchTests {
     for (initialSecond, laterSecond) in [
       (CGPoint(x: 0.75, y: 0.5), nil),
       (nil, CGPoint(x: 0.7, y: 0.5)),
-      (CGPoint(x: 0.75, y: 0.5), CGPoint(x: 1, y: 0.5)),
+      (CGPoint(x: 0.75, y: 0.5), CGPoint(x: 1.1, y: 0.5)),
       (CGPoint(x: 0.75, y: 0.5), CGPoint(x: 0.3, y: 0.5)),
       (CGPoint(x: 0.75, y: 0.5), CGPoint(x: .nan, y: 0.5)),
     ] as [(CGPoint?, CGPoint?)] {

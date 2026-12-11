@@ -326,7 +326,7 @@ struct DeviceHIDDisplayObservationTests {
     }
   }
 
-  @Test(arguments: ["id", "scale", "size", "selection", "display-set", "display-rotation", "native-rotation", "orientation", "non-flat"])
+  @Test(arguments: ["id", "scale", "size", "selection", "display-set", "display-rotation", "native-rotation", "orientation", "non-flat", "cardinal-rotation"])
   func everyUsedBasisChangeInvalidates(_ field: String) async throws {
     let fixture = LiveHIDFixture(initial: Self.baseline)
     let operation = fixture.operation(prepared: Self.prepared(fixture))
@@ -350,6 +350,10 @@ struct DeviceHIDDisplayObservationTests {
       case "native-rotation": next.displays[0].nativeOrientation = "rot90"
       case "orientation": next.orientation = .unsupported
       case "non-flat": next.nonFlatOrientation = .unsupported
+      case "cardinal-rotation":
+        next.orientation = .landscapeLeft
+        next.nonFlatOrientation = .landscapeLeft
+        next.displays[0].currentOrientation = "rot90"
       default: Issue.record("Unknown test field")
       }
       fixture.emit(next)
@@ -362,6 +366,33 @@ struct DeviceHIDDisplayObservationTests {
       #expect(fixture.native.state.wrappedValue.points == [.init(x: 0.5, y: 0.5), .init(x: 0.5, y: 0.5)])
       #expect(fixture.events.count("end") == 1)
       #expect(fixture.events.count("barrier") == 1)
+      await fixture.expectRetired()
+    }
+  }
+
+  @Test func displayRotationLiftsANoncentralLandscapeContactInItsOriginalBasis() async throws {
+    let (details, displays) = try Self.metadata(orientation: "landscapeLeft", displayRotation: "rot90")
+    let prepared = try DeviceHIDPreparation.decodeLive(details: details, displays: displays, udid: "test-phone")
+    let fixture = LiveHIDFixture(initial: prepared.displaySnapshot)
+    let operation = fixture.operation(prepared: prepared)
+    try await fixture.withOperation(operation) { run in
+      try await operation.waitUntilReady()
+      try await operation.sendLive(.down(x: 100, y: 120))
+      var changed = prepared.displaySnapshot
+      changed.orientation = .portrait
+      changed.nonFlatOrientation = .portrait
+      changed.displays[0].currentOrientation = "rot0"
+      fixture.emit(changed)
+      fixture.emit(prepared.displaySnapshot)
+      let outcome = await run.value
+      guard case .displayObservationFailed? = outcome.error as? DeviceHIDError else {
+        Issue.record("Display rotation did not invalidate a landscape contact")
+        return
+      }
+      #expect(!outcome.uncertain)
+      #expect(fixture.events.count("end") == 1)
+      #expect(fixture.events.count("barrier") == 1)
+      #expect(fixture.native.state.wrappedValue.points == [CGPoint(x: 0.6, y: 0.75), CGPoint(x: 0.6, y: 0.75)])
       await fixture.expectRetired()
     }
   }
@@ -722,7 +753,7 @@ struct DeviceHIDDisplayObservationTests {
     #expect(live.deviceIdentifier == bounded.start.deviceIdentifier)
     #expect(live.displaySnapshot.displays == bounded.start.displaySnapshot.displays)
     #expect(try live.normalize(CGPoint(x: 100, y: 200)) == bounded.start.point)
-    for point in [CGPoint(x: -1, y: 0), CGPoint(x: 400 / scale, y: 0), CGPoint(x: 0, y: 800 / scale), CGPoint(x: Double.nan, y: 0)] {
+    for point in [CGPoint(x: -1, y: 0), CGPoint(x: 401 / scale, y: 0), CGPoint(x: 0, y: 801 / scale), CGPoint(x: Double.nan, y: 0)] {
       #expect { try live.normalize(point) } throws: { error in
         if case DeviceHIDError.liveProtocol = error { return true }
         return false
@@ -754,7 +785,7 @@ struct DeviceHIDDisplayObservationTests {
     #expect(fixture.events.count("acquire") == 0)
   }
 
-  private static func metadata(udid: String = "test-phone", scale: Double = 2, orientation: String = "portrait", fault: String? = nil) throws -> (Data, Data) {
+  private static func metadata(udid: String = "test-phone", scale: Double = 2, orientation: String = "portrait", displayRotation: String = "rot0", fault: String? = nil) throws -> (Data, Data) {
     func info(_ operation: String) -> [String: Any] {
       ["arguments": ["--device", udid], "commandType": "devicectl.device.info.\(operation)", "jsonVersion": fault == "schema" ? 4 : 5, "outcome": fault == "query" ? "failure" : "success", "version": "651.13.5"]
     }
@@ -765,8 +796,8 @@ struct DeviceHIDDisplayObservationTests {
     let displays: [String: Any] = [
       "info": info("displays"),
       "result": [
-        "displays": [["displayId": 1, "primary": true, "type": ["integrated": [String: String]()], "bounds": [[0, 0], [400, 800]], "nativeSize": [400, 800], "pointScale": scale, "currentOrientation": "rot0", "nativeOrientation": "rot0"]],
-        "orientation": ["currentDeviceOrientation": orientation, "currentDeviceNonFlatOrientation": "portrait"],
+        "displays": [["displayId": 1, "primary": true, "type": ["integrated": [String: String]()], "bounds": [[0, 0], [400, 800]], "nativeSize": [400, 800], "pointScale": scale, "currentOrientation": displayRotation, "nativeOrientation": "rot0"]],
+        "orientation": ["currentDeviceOrientation": orientation, "currentDeviceNonFlatOrientation": ["faceUp", "faceDown"].contains(orientation) ? "portrait" : orientation],
       ],
     ]
     return (try JSONSerialization.data(withJSONObject: details), try JSONSerialization.data(withJSONObject: displays))

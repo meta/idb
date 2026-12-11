@@ -49,7 +49,11 @@ enum DeviceHIDDisplaySource {
   private static func mapped(_ orientation: CoreDevice.DeviceOrientation) -> DeviceHIDDisplaySnapshot.Orientation {
     switch orientation {
     case .portrait: return .portrait
+    case .portraitUpsideDown: return .portraitUpsideDown
+    case .landscapeLeft: return .landscapeLeft
+    case .landscapeRight: return .landscapeRight
     case .faceUp: return .faceUp
+    case .faceDown: return .faceDown
     default: return .unsupported
     }
   }

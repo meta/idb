@@ -177,7 +177,7 @@ struct DeviceHIDMultiTouchTests {
 
   @Test func invalidLaterPayloadsFailBeforeAnyNativeCall() async {
     for plan in [
-      DeviceHIDContactPlan(contact: .touch(CGPoint(x: 1, y: 0.5)), duration: 0, positions: []),
+      DeviceHIDContactPlan(contact: .touch(CGPoint(x: 1.1, y: 0.5)), duration: 0, positions: []),
       DeviceHIDContactPlan(contact: .touch(CGPoint(x: 0.5, y: 0.5)), duration: .nan, positions: []),
       DeviceHIDContactPlan(contact: .button(.home), duration: 0, positions: []),
       DeviceHIDContactPlan(contact: .touch(CGPoint(x: 0.5, y: 0.5)), duration: 0, positions: [], pause: -1),
