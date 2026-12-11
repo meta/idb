@@ -336,6 +336,7 @@ targets:
         - CompanionLibTests
     sources:
       - path: ../CompanionLibTests
+      - path: ../FBKeyboardCoreTests/Tests/Unit/KeyboardLayoutFixture.swift
     settings:
       base:
         MACOSX_DEPLOYMENT_TARGET: "15.0"
@@ -374,6 +375,7 @@ targets:
       - package: swift-nio
         product: NIOPosix
         link: false
+      - sdk: CoreServices.framework
       - sdk: Foundation.framework
       - sdk: XCTest.framework
 

@@ -23,6 +23,8 @@ targets:
         embed: false
       - framework: ../Build/Products/Release/libFBDeviceHID.a
         embed: false
+      - framework: ../Build/Products/Release/libFBKeyboardCore.a
+        embed: false
       - framework: ../Build/Products/Release/libFBProfilingCore.a
         embed: false
       - framework: ../Build/Products/Release/libFBSimulatorAX.a
@@ -71,6 +73,8 @@ targets:
         embed: false
       - framework: ../Build/Products/Release/libFBControlCoreObjC.a
         embed: false
+      - framework: ../Build/Products/Release/libFBKeyboardCore.a
+        embed: false
       - framework: ../Build/Products/Release/libFBSimulatorBridgeProtocol.a
         embed: false
       - framework: ../Build/Products/Release/libFBSimulatorControl.a
@@ -102,6 +106,8 @@ targets:
       - framework: ../Build/Products/Release/libFBDeviceControl.a
         embed: false
       - framework: ../Build/Products/Release/libFBDeviceHID.a
+        embed: false
+      - framework: ../Build/Products/Release/libFBKeyboardCore.a
         embed: false
       - framework: ../Build/Products/Release/libFBProfilingCore.a
         embed: false
@@ -152,6 +158,8 @@ targets:
       - framework: ../Build/Products/Release/libFBDeviceControl.a
         embed: false
       - framework: ../Build/Products/Release/libFBDeviceHID.a
+        embed: false
+      - framework: ../Build/Products/Release/libFBKeyboardCore.a
         embed: false
       - framework: ../Build/Products/Release/libFBProfilingCore.a
         embed: false

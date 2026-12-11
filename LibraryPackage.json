@@ -80,6 +80,7 @@
         "libFBControlCoreObjC.a",
         "libIDBConcurrency.a",
         "libFBDeviceControl.a",
+        "libFBKeyboardCore.a",
         "libFBVideoCore.a",
         "libFBXCTestCore.a"
       ],
@@ -89,6 +90,7 @@
         "CoreGraphics.framework",
         "CoreMedia.framework",
         "CoreMediaIO.framework",
+        "CoreServices.framework",
         "CoreVideo.framework",
         "Foundation.framework",
         "IOKit.framework",
@@ -106,6 +108,18 @@
       "weak_stub_frameworks": [
         "CoreDevice"
       ]
+    },
+    "FBKeyboardCore": {
+      "archives": [
+        "libFBKeyboardCore.a"
+      ],
+      "frameworks": [
+        "CoreServices.framework",
+        "Foundation.framework"
+      ],
+      "linker_flags": [],
+      "resources": [],
+      "search_paths": []
     },
     "FBProfilingCore": {
       "archives": [
@@ -134,13 +148,15 @@
         "libFBSimulatorControl.a",
         "libFBSimulatorServices.a",
         "libSimulatorIPC.a",
-        "libFBControlCoreObjC.a"
+        "libFBControlCoreObjC.a",
+        "libFBKeyboardCore.a"
       ],
       "frameworks": [
         "AppKit.framework",
         "Cocoa.framework",
         "CoreGraphics.framework",
         "CoreImage.framework",
+        "CoreServices.framework",
         "Foundation.framework",
         "IOSurface.framework",
         "ServiceManagement.framework",
@@ -185,6 +201,7 @@
         "libShimulatorAudioInjectionCore.a",
         "libShimulatorVideoInjectionCore.a",
         "libFBControlCoreObjC.a",
+        "libFBKeyboardCore.a",
         "libFBSimulatorBridgeProtocol.a"
       ],
       "frameworks": [
@@ -192,6 +209,7 @@
         "Cocoa.framework",
         "CoreGraphics.framework",
         "CoreImage.framework",
+        "CoreServices.framework",
         "Foundation.framework",
         "IOKit.framework",
         "IOSurface.framework",
@@ -217,6 +235,7 @@
       "archives": [
         "libFBSimulatorControl.a",
         "libFBControlCore.a",
+        "libFBKeyboardCore.a",
         "libFBSimulatorBridgeProtocol.a",
         "libSimulatorIPC.a",
         "libFBControlCoreObjC.a"
@@ -225,6 +244,7 @@
         "Cocoa.framework",
         "CoreGraphics.framework",
         "CoreImage.framework",
+        "CoreServices.framework",
         "Foundation.framework",
         "IOSurface.framework",
         "ServiceManagement.framework",
@@ -246,6 +266,7 @@
         "libFBProfilingCore.a",
         "libFBSimulatorControl.a",
         "libFBControlCoreObjC.a",
+        "libFBKeyboardCore.a",
         "libFBSimulatorBridgeProtocol.a",
         "libSimulatorIPC.a"
       ],
@@ -253,6 +274,7 @@
         "Cocoa.framework",
         "CoreGraphics.framework",
         "CoreImage.framework",
+        "CoreServices.framework",
         "Foundation.framework",
         "IOSurface.framework",
         "ServiceManagement.framework",
@@ -274,12 +296,14 @@
         "libFBSimulatorBridgeProtocol.a",
         "libFBSimulatorControl.a",
         "libSimulatorIPC.a",
-        "libFBControlCoreObjC.a"
+        "libFBControlCoreObjC.a",
+        "libFBKeyboardCore.a"
       ],
       "frameworks": [
         "Cocoa.framework",
         "CoreGraphics.framework",
         "CoreImage.framework",
+        "CoreServices.framework",
         "Foundation.framework",
         "IOSurface.framework",
         "ServiceManagement.framework",
@@ -305,6 +329,7 @@
         "libFBSimulatorControl.a",
         "libFBVideoCore.a",
         "libFBControlCoreObjC.a",
+        "libFBKeyboardCore.a",
         "libFBSimulatorBridgeProtocol.a",
         "libSimulatorIPC.a"
       ],
@@ -314,6 +339,7 @@
         "CoreGraphics.framework",
         "CoreImage.framework",
         "CoreMedia.framework",
+        "CoreServices.framework",
         "CoreText.framework",
         "CoreVideo.framework",
         "Foundation.framework",
@@ -341,6 +367,7 @@
         "libFBSimulatorControl.a",
         "libFBXCTestCore.a",
         "libFBControlCoreObjC.a",
+        "libFBKeyboardCore.a",
         "libFBSimulatorBridgeProtocol.a",
         "libSimulatorIPC.a"
       ],
@@ -348,6 +375,7 @@
         "Cocoa.framework",
         "CoreGraphics.framework",
         "CoreImage.framework",
+        "CoreServices.framework",
         "Foundation.framework",
         "IOKit.framework",
         "IOSurface.framework",

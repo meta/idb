@@ -30,6 +30,12 @@
     "FBDeviceHIDTests": [
       "FBDeviceHIDTests"
     ],
+    "FBKeyboardCore": [
+      "FBKeyboardCoreTests"
+    ],
+    "FBKeyboardCoreTests": [
+      "FBKeyboardCoreTests"
+    ],
     "FBProfilingCore": [
       "FBProfilingCoreTests"
     ],
@@ -172,6 +178,11 @@
       "runner": "standard"
     },
     "FBDeviceHIDTests": {
+      "bootedSimulator": false,
+      "prerequisites": [],
+      "runner": "standard"
+    },
+    "FBKeyboardCoreTests": {
       "bootedSimulator": false,
       "prerequisites": [],
       "runner": "standard"

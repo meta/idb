@@ -6,6 +6,7 @@
  */
 
 @preconcurrency import CoreSimulator
+import FBKeyboardCore
 @testable import FBSimulatorControl
 import XCTest
 
@@ -128,9 +129,9 @@ final class SimulatorKeyboardSmokeTests: ProvidedSimulatorTestCase {
 
   func testATruncatedLayoutIsNotRead() throws {
     let french = try Data(contentsOf: try layoutsBundle().appendingPathComponent("uchrs/French.uchr"))
-    XCTAssertNotNil(SimulatorUCHRKeyMap(uchr: french))
+    XCTAssertNotNil(KeyboardLayoutMap(uchr: french))
     for count in [12, 40, french.count / 2, french.count * 3 / 4] {
-      XCTAssertNil(SimulatorUCHRKeyMap(uchr: french.prefix(count)), "\(count) of \(french.count) bytes")
+      XCTAssertNil(KeyboardLayoutMap(uchr: french.prefix(count)), "\(count) of \(french.count) bytes")
     }
   }
 
