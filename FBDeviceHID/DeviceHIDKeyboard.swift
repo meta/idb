@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import FBKeyboardCore
 import Foundation
 internal import IDBConcurrency
 
@@ -79,51 +80,45 @@ public struct DeviceHIDKeySequence: Sendable {
     self.contacts = contacts
   }
 
-  /// Uses US ANSI key positions; the caller selects the same layout on the device.
-  public static func text(_ text: String, layout: String?) throws -> Self {
-    guard let layout, layout.caseInsensitiveCompare("US") == .orderedSame else {
-      throw DeviceHIDError.preparationFailed("Physical text requires --layout US; the device's active keyboard layout cannot be read")
+  /// Uses a named hardware layout; the caller selects the same layout on the device.
+  public static func text(_ text: String, layout: String?, map: KeyboardLayoutMap? = nil) throws -> Self {
+    guard let layout, !layout.isEmpty else {
+      throw DeviceHIDError.preparationFailed("Physical text requires an explicit --layout; the device's active keyboard layout cannot be read")
     }
+    let isUS = layout.caseInsensitiveCompare("US") == .orderedSame
+    guard isUS || map != nil else {
+      throw DeviceHIDError.preparationFailed("Physical text requires layout data for the named hardware keyboard")
+    }
+    let text = text.precomposedStringWithCanonicalMapping
     if text.isEmpty { return Self(contacts: []) }
-    var events: [DeviceHIDKeyEvent] = []
+    var strokes: [KeyboardStroke] = []
+    var count = 0
     for (offset, character) in text.enumerated() {
-      guard let (usage, shift) = stroke(character) else {
-        throw DeviceHIDError.preparationFailed("Physical US text cannot type the character at offset \(offset)")
+      let resolved = isUS ? KeyboardUSLayoutMap.stroke(for: character).map { [$0] } ?? map?.keystrokes(for: character) : map?.keystrokes(for: character)
+      guard let resolved else {
+        throw DeviceHIDError.preparationFailed("Physical text cannot type the character at offset \(offset) on the named hardware keyboard layout")
       }
-      guard events.count + (shift ? 4 : 2) <= maximumEvents else {
-        throw DeviceHIDError.preparationFailed("Physical text exceeds the 256-event keyboard recipe bound")
+      for stroke in resolved {
+        count += 2 + 2 * stroke.modifiers.usages.count
+        guard count <= maximumEvents else {
+          throw DeviceHIDError.preparationFailed("Physical text exceeds the 256-event keyboard recipe bound")
+        }
       }
-      if shift { events.append(.down(0xE1)) }
-      events.append(.down(usage))
-      events.append(.up(usage))
-      if shift { events.append(.up(0xE1)) }
+      strokes += resolved
+    }
+    if let map, map.text(typedBy: strokes) != text {
+      throw DeviceHIDError.preparationFailed("The hardware keyboard layout cannot type the complete text without residual composition")
+    }
+    var events: [DeviceHIDKeyEvent] = []
+    for stroke in strokes {
+      let modifiers = stroke.modifiers.usages
+      events += modifiers.map { .down($0) }
+      events.append(.down(stroke.usage))
+      events.append(.up(stroke.usage))
+      events += modifiers.reversed().map { .up($0) }
     }
     return try Self(events)
   }
-
-  private static func stroke(_ character: Character) -> (UInt32, Bool)? {
-    if let ascii = character.asciiValue {
-      switch ascii {
-      case 0x61...0x7A: return (UInt32(ascii - 0x61) + 0x04, false)
-      case 0x41...0x5A: return (UInt32(ascii - 0x41) + 0x04, true)
-      case 0x31...0x39: return (UInt32(ascii - 0x31) + 0x1E, false)
-      default: break
-      }
-    }
-    if let usage = unshifted[character] { return (usage, false) }
-    if let usage = shifted[character] { return (usage, true) }
-    return nil
-  }
-
-  private static let unshifted: [Character: UInt32] = [
-    "0": 0x27, "\n": 0x28, "\t": 0x2B, " ": 0x2C, "-": 0x2D, "=": 0x2E, "[": 0x2F, "]": 0x30,
-    "\\": 0x31, ";": 0x33, "'": 0x34, "`": 0x35, ",": 0x36, ".": 0x37, "/": 0x38,
-  ]
-  private static let shifted: [Character: UInt32] = [
-    "!": 0x1E, "@": 0x1F, "#": 0x20, "$": 0x21, "%": 0x22, "^": 0x23, "&": 0x24, "*": 0x25,
-    "(": 0x26, ")": 0x27, "_": 0x2D, "+": 0x2E, "{": 0x2F, "}": 0x30, "|": 0x31, ":": 0x33,
-    "\"": 0x34, "~": 0x35, "<": 0x36, ">": 0x37, "?": 0x38,
-  ]
 }
 
 struct DeviceHIDPreparedKeyboard: Sendable {
