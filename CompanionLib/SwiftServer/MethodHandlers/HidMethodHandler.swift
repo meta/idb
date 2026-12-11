@@ -41,6 +41,8 @@ struct HidMethodHandler {
           try await deviceHID.touch(sequence)
         case let .button(request):
           try await deviceHID.button(request.button, duration: request.duration)
+        case let .keys(sequence):
+          try await deviceHID.keys(sequence)
         }
         return
       }

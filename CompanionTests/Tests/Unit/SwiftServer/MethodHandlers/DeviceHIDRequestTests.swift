@@ -55,13 +55,23 @@ struct DeviceHIDRequestTests {
     }
   }
 
+  @Test func malformedPhysicalKeyboardRequestsAreInvalidArguments() async {
+    let malformed = [
+      Idb_HIDEvent.with { $0.press.action.key.keycode = 4 },
+      Idb_HIDEvent.with { $0.text.text = "azerty" },
+    ]
+    for event in malformed {
+      await #expect { try await DeviceHIDRequest.read(from: stream([event])) } throws: { error in
+        (error as? RPCError)?.code == .invalidArgument
+      }
+    }
+  }
+
   @Test func unsupportedPhysicalHIDShapesKeepCompanionErrors() async {
     let unsupported = [
-      Idb_HIDEvent.with { $0.press.action.key.keycode = 4 },
       Idb_HIDEvent.with { $0.orientation.orientation = .portrait },
       Idb_HIDEvent.with { $0.shake = .init() },
       Idb_HIDEvent.with { $0.hinge.angle = 90 },
-      Idb_HIDEvent.with { $0.text.text = "azerty" },
     ]
     for event in unsupported {
       await #expect { try await DeviceHIDRequest.read(from: stream([event])) } throws: { error in

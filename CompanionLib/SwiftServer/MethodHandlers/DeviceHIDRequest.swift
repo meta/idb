@@ -14,6 +14,7 @@ import IDBGRPCSwift
 enum DeviceHIDRequest {
   case touch(DeviceHIDTouchSequence)
   case button(DeviceButtonRequest)
+  case keys(DeviceHIDKeySequence)
 
   static func read<S: AsyncSequence>(from requests: S) async throws -> Self where S.Element == Idb_HIDEvent {
     var messages: [Idb_HIDEvent] = []
@@ -26,10 +27,25 @@ enum DeviceHIDRequest {
       messages.append(message)
     }
     try Task.checkCancellation()
-    if case let .press(press)? = messages.first?.event, case .button? = press.action.action {
-      return .button(try DeviceButtonRequest.parse(messages))
-    }
     do {
+      if messages.count == 1, case let .text(text)? = messages.first?.event {
+        return .keys(try DeviceHIDKeySequence.text(text.text, layout: text.layout.isEmpty ? nil : text.layout))
+      }
+      if messages.contains(where: { message in
+        if case .text = message.event { return true }
+        return false
+      }) {
+        throw RPCError(code: .unimplemented, message: "Physical text requires one text event and EOF; mixed recipes are unsupported")
+      }
+      if messages.contains(where: { message in
+        if case let .press(press) = message.event, case .key = press.action.action { return true }
+        return false
+      }) {
+        return .keys(try keySequence(messages))
+      }
+      if case let .press(press)? = messages.first?.event, case .button? = press.action.action {
+        return .button(try DeviceButtonRequest.parse(messages))
+      }
       if messages.count == 1, case .swipe(let swipe)? = messages.first?.event {
         guard swipe.hasStart, swipe.hasEnd else {
           throw RPCError(code: .invalidArgument, message: "Swipe requires start and end points")
@@ -82,5 +98,34 @@ enum DeviceHIDRequest {
     } catch let error as DeviceHIDError {
       throw RPCError(code: .invalidArgument, message: error.localizedDescription)
     }
+  }
+
+  private static func keySequence(_ messages: [Idb_HIDEvent]) throws -> DeviceHIDKeySequence {
+    let events = try messages.map { message -> DeviceHIDKeyEvent in
+      switch message.event {
+      case let .press(press):
+        guard let action = press.action.action else {
+          throw RPCError(code: .invalidArgument, message: "Missing physical keyboard press action")
+        }
+        guard case let .key(key) = action else {
+          throw RPCError(code: .unimplemented, message: "Physical keyboard recipes cannot mix keys with touch or buttons")
+        }
+        guard let usage = UInt32(exactly: key.keycode) else {
+          throw RPCError(code: .invalidArgument, message: "Physical keyboard usage exceeds UInt32")
+        }
+        switch press.direction {
+        case .down: return .down(usage)
+        case .up: return .up(usage)
+        case .UNRECOGNIZED:
+          throw RPCError(code: .invalidArgument, message: "Unrecognized physical keyboard direction")
+        }
+      case let .delay(delay): return .delay(delay.duration)
+      case .none:
+        throw RPCError(code: .invalidArgument, message: "Missing physical keyboard event")
+      case .swipe, .pinch, .orientation, .shake, .hinge, .text:
+        throw RPCError(code: .unimplemented, message: "Physical keyboard recipes accept only key presses and delays")
+      }
+    }
+    return try DeviceHIDKeySequence(events)
   }
 }
