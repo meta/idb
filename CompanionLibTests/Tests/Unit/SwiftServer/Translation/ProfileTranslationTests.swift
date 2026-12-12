@@ -75,6 +75,22 @@ struct ProfileTranslationTests {
   }
 
   @Test
+  func traceRunBoundsSurviveProtobufSerialization() throws {
+    let json = #"""
+      {"runs": [{"number":1,"durationSeconds":5.666322,"startTimeMs":1790948431077,"endTimeMs":1790948436743,"processes":[],"schemas":[]},
+        {"number":2,"durationSeconds":5.666322,"processes":[],"schemas":[]}],"tables":[]}
+      """#
+    let trace = try JSONDecoder().decode(TraceReport.self, from: Data(json.utf8))
+    let encoded: [UInt8] = try ProfileTranslation.report(.trace(trace)).serializedBytes()
+    let runs = try Idb_ProfileReport(serializedBytes: encoded).trace.runs
+
+    try #require(runs.count == 2)
+    #expect(runs[0].startTimeMs == 1_790_948_431_077)
+    #expect(runs[0].endTimeMs == 1_790_948_436_743)
+    #expect(!runs[1].hasStartTimeMs && !runs[1].hasEndTimeMs)
+  }
+
+  @Test
   func traceValuesKeepTheirKind() throws {
     let json = #"""
       {"runs": [], "tables": [{"schema": "time-profile", "columns": [{"mnemonic": "stack", "name": "Backtrace", "engineeringType": "backtrace"}],

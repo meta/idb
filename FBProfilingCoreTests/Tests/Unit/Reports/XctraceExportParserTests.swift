@@ -31,12 +31,44 @@ struct XctraceExportParserTests {
     #expect(run.number == 1)
     #expect(run.templateName == "Time Profiler")
     #expect(run.durationSeconds == 5.666322)
+    #expect(run.startTimeMs == 1_790_948_431_077)
+    #expect(run.endTimeMs == 1_790_948_436_743)
     #expect(run.endReason == "Time limit reached")
     #expect(run.processes.map(\.name) == ["kernel", "Probe"])
     #expect(run.processes.last?.pid == 83644)
     #expect(run.schemas.count == 27)
     #expect(run.schemas.first == "potential-hangs")
     #expect(run.schemas.contains("time-profile"))
+  }
+
+  @Test
+  func tableOfContentsReadsWholeSecondBounds() throws {
+    let xml = """
+      <trace-toc><run number="1"><info><summary>
+        <start-date>1970-01-01T00:00:01Z</start-date>
+        <end-date>1970-01-01T00:00:03Z</end-date>
+      </summary></info></run></trace-toc>
+      """
+    let run = try #require(XctraceExportParser.runs(fromTableOfContents: Data(xml.utf8)).first)
+
+    #expect(run.startTimeMs == 1_000)
+    #expect(run.endTimeMs == 3_000)
+  }
+
+  @Test(arguments: ["<end-date>unknown</end-date>", "<end-date>2026-10-02T13:40:30Z</end-date>"])
+  func unusableBoundsAreNotInferredFromDuration(endDate: String) throws {
+    let xml = """
+      <trace-toc><run number="1"><info><summary>
+        <start-date>2026-10-02T13:40:31Z</start-date>
+        \(endDate)
+        <duration>5.666322</duration>
+      </summary></info></run></trace-toc>
+      """
+    let run = try #require(XctraceExportParser.runs(fromTableOfContents: Data(xml.utf8)).first)
+
+    #expect(run.startTimeMs == nil)
+    #expect(run.endTimeMs == nil)
+    #expect(run.durationSeconds == 5.666322)
   }
 
   @Test

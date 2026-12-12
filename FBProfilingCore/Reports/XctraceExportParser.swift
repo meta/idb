@@ -19,6 +19,8 @@ public struct TraceRun: Codable, Equatable, Sendable {
   public let number: Int
   public let templateName: String?
   public let durationSeconds: Double?
+  public let startTimeMs: Int64?
+  public let endTimeMs: Int64?
   public let endReason: String?
   public let processes: [TraceProcess]
   /// The schema of every table the run recorded, in the order xctrace lists them. A schema can recur with different parameters.
@@ -92,10 +94,20 @@ public enum XctraceExportParser {
     }
     return runs.map { run in
       let summary = run.child("info")?.child("summary")
+      let startTimeMs = epochMilliseconds(summary?.child("start-date")?.stringValue)
+      let endTimeMs = epochMilliseconds(summary?.child("end-date")?.stringValue)
+      let bounds: (start: Int64, end: Int64)? =
+        if let startTimeMs, let endTimeMs, startTimeMs < endTimeMs {
+          (startTimeMs, endTimeMs)
+        } else {
+          nil
+        }
       return TraceRun(
         number: run.attribute("number").flatMap { Int($0) } ?? 0,
         templateName: summary?.child("template-name")?.stringValue,
         durationSeconds: summary?.child("duration")?.stringValue.flatMap { Double($0) },
+        startTimeMs: bounds?.start,
+        endTimeMs: bounds?.end,
         endReason: summary?.child("end-reason")?.stringValue,
         processes: run.child("processes")?.children("process").compactMap { process in
           guard let name = process.attribute("name"), let pid = process.attribute("pid").flatMap({ Int32($0) }) else { return nil }
@@ -103,6 +115,14 @@ public enum XctraceExportParser {
         } ?? [],
         schemas: run.child("data")?.children("table").compactMap { $0.attribute("schema") } ?? [])
     }
+  }
+
+  private static func epochMilliseconds(_ value: String?) -> Int64? {
+    guard let value,
+      let date = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
+        ?? (try? Date.ISO8601FormatStyle().parse(value))
+    else { return nil }
+    return Int64(exactly: (date.timeIntervalSince1970 * 1000).rounded())
   }
 
   /// Parses the first table in an export. Rows past `rowLimit` are counted but not returned.

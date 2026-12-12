@@ -137,6 +137,21 @@ class ProfileJSONTests(TestCase):
         self.assertNotIn("cpuPct", sample)
         self.assertEqual(values, [{"empty": True}, {"text": "Main Thread"}])
 
+    def test_trace_run_bounds_appear_only_when_present(self) -> None:
+        measured = message_to_json(
+            ProfileTraceReport.Run(
+                duration_seconds=5.666322,
+                start_time_ms=1_790_948_431_077,
+                end_time_ms=1_790_948_436_743,
+            )
+        )
+        legacy = message_to_json(ProfileTraceReport.Run(duration_seconds=5.666322))
+
+        self.assertEqual(measured["startTimeMs"], 1_790_948_431_077)
+        self.assertEqual(measured["endTimeMs"], 1_790_948_436_743)
+        self.assertNotIn("startTimeMs", legacy)
+        self.assertNotIn("endTimeMs", legacy)
+
     def test_reads_no_descriptor_attribute_protobuf_7_removed(self) -> None:
         # protobuf 6 deprecates `FieldDescriptor.label` and protobuf 7, which the open-source package requires, removes
         # it, so a conversion that reads it warns here and raises AttributeError there.

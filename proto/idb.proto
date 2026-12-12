@@ -2067,6 +2067,9 @@ message ProfileTraceReport {
     string end_reason = 4;
     repeated Process processes = 5;
     repeated string schemas = 6;
+    // Both xctrace bounds, in Unix epoch milliseconds, if available.
+    optional int64 start_time_ms = 7;
+    optional int64 end_time_ms = 8;
   }
   message Column {
     string mnemonic = 1;

@@ -273,6 +273,12 @@ enum ProfileTranslation {
           if let duration = run.durationSeconds {
             $0.durationSeconds = duration
           }
+          if let startTimeMs = run.startTimeMs {
+            $0.startTimeMs = startTimeMs
+          }
+          if let endTimeMs = run.endTimeMs {
+            $0.endTimeMs = endTimeMs
+          }
           $0.endReason = run.endReason ?? ""
           $0.processes = run.processes.map { process in
             .with {
