@@ -6,11 +6,13 @@
 
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from grpclib.const import Status
-from grpclib.exceptions import GRPCError, ProtocolError
+from grpclib.exceptions import GRPCError, ProtocolError, StreamTerminatedError
 from idb.common.types import IdbException
 from idb.grpc.client import Client
 from idb.grpc.idb_pb2 import InjectVideoRequest, InjectVideoResponse
@@ -147,29 +149,170 @@ class InjectVideoTest(TestCase):
             [("send", stop_request), ("end", None), ("recv", None)],
         )
 
-    async def test_rejects_a_remote_companion_before_opening_the_rpc(self) -> None:
-        client, open_rpc = make_client("inject_video", ScriptedStream(), is_local=False)
+    async def test_remote_client_streams_video_chunks_and_yields_updates(self) -> None:
+        stream = _EndedByCompanionStream(
+            InjectVideoResponse(),
+            InjectVideoResponse(processes=["Camera"]),
+        )
+        client, open_rpc = make_client("inject_video", stream, is_local=False)
+        with TemporaryDirectory() as directory:
+            back = Path(directory) / "back.MP4"
+            back.write_bytes(b"back-bytes")
+            front = Path(directory) / "front.mov"
+            front.write_bytes(b"front-bytes")
+
+            seen = [
+                processes
+                async for processes in client.inject_video(
+                    back_path=str(back),
+                    front_path=str(front),
+                    loop=True,
+                    stop=asyncio.Event(),
+                )
+            ]
+
+        self.assertEqual(seen, [[], ["Camera"]])
+        self.assertEqual(
+            [request for request, _ in stream.sent],
+            [
+                InjectVideoRequest(
+                    start_upload=InjectVideoRequest.StartUpload(
+                        back_extension="mp4",
+                        front_extension="mov",
+                        loop=True,
+                        include_front=True,
+                    )
+                ),
+                InjectVideoRequest(
+                    chunk=InjectVideoRequest.Chunk(
+                        camera=InjectVideoRequest.BACK, data=b"back-bytes"
+                    )
+                ),
+                InjectVideoRequest(
+                    chunk=InjectVideoRequest.Chunk(
+                        camera=InjectVideoRequest.FRONT, data=b"front-bytes"
+                    )
+                ),
+                InjectVideoRequest(upload_complete=InjectVideoRequest.UploadComplete()),
+            ],
+        )
+        open_rpc.assert_called_once_with()
+
+        # Back-only video with no extension sends include_front=False and empty extensions.
+        stream = _EndedByCompanionStream(InjectVideoResponse())
+        client, _ = make_client("inject_video", stream, is_local=False)
+        with TemporaryDirectory() as directory:
+            back = Path(directory) / "clip"
+            back.write_bytes(b"raw")
+            seen = [
+                processes
+                async for processes in client.inject_video(
+                    back_path=str(back),
+                    front_path=None,
+                    loop=False,
+                    stop=asyncio.Event(),
+                )
+            ]
+        self.assertEqual(seen, [[]])
+        self.assertEqual(
+            [request for request, _ in stream.sent],
+            [
+                InjectVideoRequest(
+                    start_upload=InjectVideoRequest.StartUpload(
+                        back_extension="",
+                        front_extension="",
+                        loop=False,
+                        include_front=False,
+                    )
+                ),
+                InjectVideoRequest(
+                    chunk=InjectVideoRequest.Chunk(
+                        camera=InjectVideoRequest.BACK, data=b"raw"
+                    )
+                ),
+                InjectVideoRequest(upload_complete=InjectVideoRequest.UploadComplete()),
+            ],
+        )
+
+        # A read error is reported as such without sending upload_complete.
+        async def unreadable(file_path: str) -> AsyncIterator[bytes]:
+            raise PermissionError(13, "Permission denied", file_path)
+            yield b""
+
+        stream = ScriptedStream()
+        client, _ = make_client("inject_video", stream, is_local=False)
         with TemporaryDirectory() as directory:
             back = Path(directory) / "back.mp4"
             back.write_bytes(b"back")
-            with self.assertRaisesRegex(IdbException, "companion on this host"):
+            with patch("idb.grpc.client.generate_file_chunks", unreadable):
+                with self.assertRaisesRegex(IdbException, "Could not read"):
+                    await _drain(client, str(back), None)
+        self.assertEqual(
+            [request.WhichOneof("control") for request, _ in stream.sent],
+            ["start_upload"],
+        )
+
+        # Stopping during upload sends stop and ends cleanly without upload_complete.
+        stop = asyncio.Event()
+        stop.set()
+        stream = _CompanionStream()
+        client, _ = make_client("inject_video", stream, is_local=False)
+        with TemporaryDirectory() as directory:
+            back = Path(directory) / "back.mp4"
+            back.write_bytes(b"back")
+            seen = [
+                processes
+                async for processes in client.inject_video(
+                    back_path=str(back), front_path=None, loop=True, stop=stop
+                )
+            ]
+        self.assertEqual(seen, [])
+        self.assertEqual(
+            [request.WhichOneof("control") for request, _ in stream.sent],
+            ["start_upload", "stop"],
+        )
+
+        # Early companion rejection during upload surfaces the companion's gRPC error.
+        class _RejectingUploadStream(ScriptedStream[InjectVideoResponse]):
+            async def send_message(
+                self, message: InjectVideoRequest, end: bool = False
+            ) -> None:
+                if message.WhichOneof("control") == "chunk":
+                    raise StreamTerminatedError("closed")
+                await super().send_message(message, end=end)
+
+            async def recv_message(self) -> InjectVideoResponse | None:
+                raise GRPCError(
+                    Status.FAILED_PRECONDITION,
+                    "Video injection requires start as the first request",
+                )
+
+        client, _ = make_client(
+            "inject_video", _RejectingUploadStream(), is_local=False
+        )
+        with TemporaryDirectory() as directory:
+            back = Path(directory) / "back.mp4"
+            back.write_bytes(b"back")
+            with self.assertRaisesRegex(
+                IdbException, "Video injection requires start as the first request"
+            ):
                 await _drain(client, str(back), None)
-        open_rpc.assert_not_called()
 
     async def test_rejects_non_files_before_opening_the_rpc(self) -> None:
         with TemporaryDirectory() as directory:
             back = Path(directory) / "back.mp4"
             back.write_bytes(b"back")
             missing = str(Path(directory) / "missing.mp4")
-            for back_path, front_path in [
-                (missing, None),
-                (directory, None),
-                (str(back), missing),
-                (str(back), directory),
-            ]:
-                client, open_rpc = make_client(
-                    "inject_video", ScriptedStream(), is_local=True
-                )
-                with self.assertRaisesRegex(IdbException, "not a regular file"):
-                    await _drain(client, back_path, front_path)
-                open_rpc.assert_not_called()
+            for is_local in [True, False]:
+                for back_path, front_path in [
+                    (missing, None),
+                    (directory, None),
+                    (str(back), missing),
+                    (str(back), directory),
+                ]:
+                    client, open_rpc = make_client(
+                        "inject_video", ScriptedStream(), is_local=is_local
+                    )
+                    with self.assertRaisesRegex(IdbException, "not a regular file"):
+                        await _drain(client, back_path, front_path)
+                    open_rpc.assert_not_called()

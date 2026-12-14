@@ -151,6 +151,7 @@ from idb.grpc.idb_pb2 import (
     HingeAngleRequest,
     InjectAudioRequest,
     InjectVideoRequest,
+    InjectVideoResponse,
     InstallRequest,
     LaunchRequest,
     ListAppsRequest,
@@ -218,6 +219,7 @@ from idb.grpc.stream import (
     drain_to_stream,
     generate_bytes,
     stop_wrapper,
+    Stream,
 )
 from idb.grpc.target import companion_to_py, target_to_py
 from idb.grpc.video import (
@@ -382,7 +384,15 @@ def _video_injection_file(path: str) -> str:
     return file_path
 
 
-async def _read_audio_chunks(file_path: str) -> AsyncIterator[bytes]:
+def _video_extension(path: str) -> str:
+    _, ext = os.path.splitext(path)
+    cleaned = ext.lstrip(".").lower()
+    if cleaned and len(cleaned) <= 16 and cleaned.isascii() and cleaned.isalnum():
+        return cleaned
+    return ""
+
+
+async def _read_local_file_chunks(file_path: str) -> AsyncIterator[bytes]:
     """Reports a failure to read the local file as such, not as a lost companion connection."""
     try:
         async for chunk in generate_file_chunks(file_path):
@@ -1019,12 +1029,70 @@ class Client(ClientBase):
                 return
 
             generator = stream_map(
-                _read_audio_chunks(file_path),
+                _read_local_file_chunks(file_path),
                 lambda chunk: InjectAudioRequest(payload=Payload(data=chunk)),
             )
             await drain_to_stream(
                 stream=stream, generator=generator, logger=self.logger
             )
+
+    async def _upload_injection_videos(
+        self,
+        stream: Stream[InjectVideoRequest, InjectVideoResponse],
+        back_path: str,
+        front_path: str | None,
+        loop: bool,
+        stop: asyncio.Event,
+    ) -> bool:
+        try:
+            await stream.send_message(
+                InjectVideoRequest(
+                    start_upload=InjectVideoRequest.StartUpload(
+                        back_extension=_video_extension(back_path),
+                        front_extension=_video_extension(front_path)
+                        if front_path
+                        else "",
+                        loop=loop,
+                        include_front=front_path is not None,
+                    )
+                )
+            )
+            videos: list[tuple[InjectVideoRequest.Camera, str]] = [
+                (InjectVideoRequest.BACK, back_path)
+            ]
+            if front_path is not None:
+                videos.append((InjectVideoRequest.FRONT, front_path))
+            for camera, file_path in videos:
+                async for chunk in _read_local_file_chunks(file_path):
+                    if stop.is_set():
+                        await stream.send_message(
+                            InjectVideoRequest(stop=InjectVideoRequest.Stop())
+                        )
+                        await stream.end()
+                        while await stream.recv_message() is not None:
+                            pass
+                        return False
+                    await stream.send_message(
+                        InjectVideoRequest(
+                            chunk=InjectVideoRequest.Chunk(camera=camera, data=chunk)
+                        )
+                    )
+            if stop.is_set():
+                await stream.send_message(
+                    InjectVideoRequest(stop=InjectVideoRequest.Stop())
+                )
+                await stream.end()
+                while await stream.recv_message() is not None:
+                    pass
+                return False
+            await stream.send_message(
+                InjectVideoRequest(upload_complete=InjectVideoRequest.UploadComplete())
+            )
+            return True
+        except StreamTerminatedError:
+            # Surface the companion's real gRPC status when it rejected the upload early.
+            await stream.recv_message()
+            raise
 
     @log_and_handle_exceptions("inject_video")
     async def inject_video(
@@ -1034,17 +1102,26 @@ class Client(ClientBase):
         loop: bool,
         stop: asyncio.Event,
     ) -> AsyncIterator[list[str]]:
-        if not self.is_local:
-            raise IdbException(
-                "Video injection needs a companion on this host, since the companion reads the video files"
-            )
-        start = InjectVideoRequest.Start(
-            back_path=_video_injection_file(back_path),
-            front_path=_video_injection_file(front_path) if front_path else "",
-            loop=loop,
-        )
+        resolved_back = _video_injection_file(back_path)
+        resolved_front = _video_injection_file(front_path) if front_path else None
         async with self.stub.inject_video.open() as stream:
-            await stream.send_message(InjectVideoRequest(start=start))
+            if self.is_local:
+                start = InjectVideoRequest.Start(
+                    back_path=resolved_back,
+                    front_path=resolved_front or "",
+                    loop=loop,
+                )
+                await stream.send_message(InjectVideoRequest(start=start))
+            else:
+                uploaded = await self._upload_injection_videos(
+                    stream=stream,
+                    back_path=resolved_back,
+                    front_path=resolved_front,
+                    loop=loop,
+                    stop=stop,
+                )
+                if not uploaded:
+                    return
             async for response in stop_wrapper(stream=stream, stop=stop):
                 yield list(response.processes)
             if not stop.is_set():

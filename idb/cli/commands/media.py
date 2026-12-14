@@ -69,7 +69,7 @@ class CameraInjectCommand(ClientCommand):
         parser.add_argument(
             "back_video",
             help=(
-                "Path on the companion's host to the video the back cameras show, and the front "
+                "Path to the video the back cameras show, and the front "
                 "cameras too unless --front is given. An app shows it only if the companion "
                 "launched it while the injection runs"
             ),
@@ -77,7 +77,7 @@ class CameraInjectCommand(ClientCommand):
         parser.add_argument(
             "--front",
             default=None,
-            help="Path on the companion's host to the video the front cameras show",
+            help="Path to the video the front cameras show",
         )
         parser.add_argument(
             "--loop",
