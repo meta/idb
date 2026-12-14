@@ -1929,6 +1929,58 @@ final class SimulatorAccessibilityCommandsTests: XCTestCase {
       }
       XCTAssertEqual(error.errorDescription, "The simulator's accessibility service named no frontmost application")
     }
+    XCTAssertEqual(
+      fixture!.device.postedDarwinNotifications,
+      ["com.apple.accessibility.cache.ax"],
+      "a nil frontmost translation while SpringBoard is running should nudge SpringBoard to refresh its accessibility cache")
+  }
+
+  func testFrontmostDescribeAllDoesNotPostAccessibilityCacheNotificationWhenSpringBoardDown() async throws {
+    try setUp(withRootElement: defaultElementTree, launchCtl: LaunchCtlDouble.with(running: [:]))
+    fixture!.translator.frontmostApplicationResult = nil
+
+    do {
+      let element = try await simulator.accessibility.resolveElement(for: .frontmost)
+      element.close()
+      XCTFail("Expected springBoardNotRunning")
+    } catch AccessibilityError.springBoardNotRunning {
+      // Expected
+    }
+    XCTAssertEqual(fixture!.device.postedDarwinNotifications, [])
+  }
+
+  func testFrontmostDescribeAllPreservesNoTranslationObjectWhenCacheNotificationThrows() async throws {
+    try setUp(withRootElement: defaultElementTree, launchCtl: LaunchCtlDouble.with(running: ["com.apple.SpringBoard": 4321]))
+    fixture!.translator.frontmostApplicationResult = nil
+    fixture!.device.postDarwinNotificationError = NSError(domain: "Test", code: 1)
+
+    do {
+      let element = try await simulator.accessibility.resolveElement(for: .frontmost)
+      element.close()
+      XCTFail("Expected noTranslationObject")
+    } catch let error as AccessibilityError {
+      guard case .noTranslationObject = error else {
+        return XCTFail("Expected noTranslationObject, got \(error)")
+      }
+    }
+    XCTAssertEqual(fixture!.device.postedDarwinNotifications, ["com.apple.accessibility.cache.ax"])
+  }
+
+  func testFrontmostDescribeAllPreservesNoTranslationObjectWhenCacheNotificationRaisesObjCException() async throws {
+    try setUp(withRootElement: defaultElementTree, launchCtl: LaunchCtlDouble.with(running: ["com.apple.SpringBoard": 4321]))
+    fixture!.translator.frontmostApplicationResult = nil
+    fixture!.device.postDarwinNotificationException = NSException(name: .genericException, reason: "CoreSimulator unavailable")
+
+    do {
+      let element = try await simulator.accessibility.resolveElement(for: .frontmost)
+      element.close()
+      XCTFail("Expected noTranslationObject")
+    } catch let error as AccessibilityError {
+      guard case .noTranslationObject = error else {
+        return XCTFail("Expected noTranslationObject, got \(error)")
+      }
+    }
+    XCTAssertEqual(fixture!.device.postedDarwinNotifications, ["com.apple.accessibility.cache.ax"])
   }
 
   func testAtPointDescribeStaysNoTranslationObjectWhenTranslationIsNil() async throws {
@@ -1949,6 +2001,7 @@ final class SimulatorAccessibilityCommandsTests: XCTestCase {
         error.errorDescription,
         "No accessibility element at (10.0, 10.0): the point may be off-screen or covered by a fullscreen dialog")
     }
+    XCTAssertEqual(fixture!.device.postedDarwinNotifications, [])
   }
 
   // MARK: - Frontmost pid

@@ -344,7 +344,7 @@ A read that reports far fewer elements than the screen shows is usually one of t
   idb set --domain com.apple.Accessibility ApplicationAccessibilityEnabled --type bool true
   ```
 
-  Relaunch the application afterwards; the setting is read at startup.
+  Relaunch the application afterwards; the setting is read at startup. Writing the preference without posting the `com.apple.accessibility.cache.ax` Darwin notification can also leave SpringBoard answering `nil` to host frontmost lookups; when SpringBoard is running and a frontmost read gets `nil`, host reads post `com.apple.accessibility.cache.ax` (without changing any preference) so the next read can resolve the frontmost application.
 - **The read was truncated.** A very deep or very large hierarchy stops at the bounds above. `--format complete` reports `truncated: true` when that happened, which distinguishes "this is the whole screen" from "this is as much of it as was read".
 - **The target is not in automation mode.** With automation mode off, UIKit collapses subtrees behind opaque element providers and caches a container's children; with it on, the full structure is exposed and children are recomputed per read. On one measured screen the same read went from 98 elements with 10 carrying a frame, to 176 elements all of which carry one — and the count of elements exposing an identifier went from 12 to 58, which matters more than the node count if you target by identifier rather than by label. axbridge asserts the mode on every read, so this mainly affects the host backends; check and set it with:
 

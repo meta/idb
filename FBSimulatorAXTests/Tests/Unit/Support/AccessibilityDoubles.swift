@@ -515,6 +515,20 @@ class SimDeviceAccessibilityDouble: NSObject {
   var accessibilityResponseHandler: AccessibilityResponseHandler?
   private let requestsLock = NSLock()
   private(set) var accessibilityRequests = NSMutableArray()
+  private(set) var postedDarwinNotifications: [String] = []
+  var postDarwinNotificationError: Error?
+  var postDarwinNotificationException: NSException?
+
+  @objc(postDarwinNotification:error:)
+  func postDarwinNotification(_ name: String) throws {
+    requestsLock.withLock { postedDarwinNotifications.append(name) }
+    if let exception = postDarwinNotificationException {
+      exception.raise()
+    }
+    if let error = postDarwinNotificationError {
+      throw error
+    }
+  }
 
   @objc
   func sendAccessibilityRequestAsync(_ request: Any, completionQueue queue: DispatchQueue, completionHandler handler: @escaping @Sendable (Any?) -> Void) {

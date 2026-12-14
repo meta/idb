@@ -8,7 +8,9 @@
 internal import AccessibilityPlatformTranslation
 import AppKit
 import CoreSimulator
+import Dispatch
 import FBControlCore
+internal import FBControlCoreObjC
 import FBSimulatorBridgeProtocol
 import FBSimulatorControl
 import FBSimulatorServices
@@ -49,6 +51,10 @@ extension Simulator {
 final class SimulatorAccessibilityCommands {
 
   private static let springBoardServiceName = "com.apple.SpringBoard"
+  private static let accessibilityCacheNotification = "com.apple.accessibility.cache.ax"
+  private static let notificationQueue = DispatchQueue(
+    label: "com.facebook.FBSimulatorAX.accessibilityCacheNotification",
+    qos: .userInitiated)
 
   private weak var simulator: Simulator?
 
@@ -241,6 +247,11 @@ final class SimulatorAccessibilityCommands {
       if !springBoardRunning {
         throw AccessibilityError.springBoardNotRunning
       }
+      // If ApplicationAccessibilityEnabled was written without notifying SpringBoard (or after
+      // a SpringBoard restart), CoreSimulatorBridge skips initialization and answers nil until
+      // SpringBoard refreshes its accessibility cache. Posting the notification mutates no
+      // preferences and lets the next read resolve the frontmost application.
+      await Self.postAccessibilityCacheNotification(to: simulator)
       throw AccessibilityError.noTranslationObject(query)
     }
     if diagnosesSpringBoard {
@@ -255,6 +266,21 @@ final class SimulatorAccessibilityCommands {
       }
     }
     return AccessibilityElement(handle: root, request: request, dispatcher: dispatcher, simulator: simulator)
+  }
+
+  private static func postAccessibilityCacheNotification(to simulator: Simulator) async {
+    await withCheckedContinuation { continuation in
+      Self.notificationQueue.async {
+        do {
+          try FBObjCExceptionGuard.guarded {
+            try simulator.device.postDarwinNotification(Self.accessibilityCacheNotification)
+          }
+        } catch {
+          simulator.logger.error().log("Failed to post \(Self.accessibilityCacheNotification): \(error)")
+        }
+        continuation.resume()
+      }
+    }
   }
 
   /// Throws when the frontmost root names a process that has exited and SpringBoard is known to be why. After
