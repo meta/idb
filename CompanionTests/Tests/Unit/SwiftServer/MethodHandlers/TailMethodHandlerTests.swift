@@ -60,7 +60,7 @@ struct TailMethodHandlerTests {
   @Test
   func aStopCancelsTheTail() async throws {
     let tail = ScriptedTail()
-    try await TailMethodHandler.tail(send: { _ in }, awaitStop: {}, source: ScriptedTailStart(tail: tail))
+    try await TailMethodHandler.tail(cancellation: ServerContext.RPCCancellationHandle(), send: { _ in }, awaitStop: {}, source: ScriptedTailStart(tail: tail))
     #expect(tail.wasCancelled)
   }
 
@@ -68,7 +68,7 @@ struct TailMethodHandlerTests {
   func aStreamEndingWithoutAStopFailsTheCall() async throws {
     let tail = ScriptedTail()
     do {
-      try await TailMethodHandler.tail(send: { _ in }, awaitStop: { throw StreamEnded() }, source: ScriptedTailStart(tail: tail))
+      try await TailMethodHandler.tail(cancellation: ServerContext.RPCCancellationHandle(), send: { _ in }, awaitStop: { throw StreamEnded() }, source: ScriptedTailStart(tail: tail))
       Issue.record("the call outlived its request stream")
     } catch is StreamEnded {}
     #expect(tail.wasCancelled)
@@ -78,6 +78,7 @@ struct TailMethodHandlerTests {
   func eachChunkIsForwardedInOrder() async throws {
     let forwarded = ForwardedData()
     try await TailMethodHandler.tail(
+      cancellation: ServerContext.RPCCancellationHandle(),
       send: { forwarded.record($0.data) },
       awaitStop: { forwarded.consumer.consumeEndOfFile() },
       source: ScriptedTailStart(output: ["a", "b"], capture: forwarded))
@@ -88,6 +89,7 @@ struct TailMethodHandlerTests {
   func aFailedSendStopsForwarding() async throws {
     let attempted = ForwardedData()
     try await TailMethodHandler.tail(
+      cancellation: ServerContext.RPCCancellationHandle(),
       send: {
         attempted.record($0.data)
         throw SendFailed()
@@ -101,11 +103,39 @@ struct TailMethodHandlerTests {
   func dataConsumedAfterTheStopIsNotForwarded() async throws {
     let forwarded = ForwardedData()
     try await TailMethodHandler.tail(
+      cancellation: ServerContext.RPCCancellationHandle(),
       send: { forwarded.record($0.data) },
       awaitStop: {},
       source: ScriptedTailStart(capture: forwarded))
     forwarded.consumer.consumeData(Data("late".utf8))
     forwarded.consumer.consumeEndOfFile()
     #expect(forwarded.all == [])
+  }
+
+  // A tail has no natural end and a connected client's request stream stays silent, so the
+  // RPC's cancellation -- a client going away, or the server shutting down -- is the only
+  // thing that can end it.
+  @Test
+  func cancellationCancelsTheTail() async throws {
+    let tail = ScriptedTail()
+    let cancellation = ServerContext.RPCCancellationHandle()
+    let (waiting, continuation) = AsyncStream<Void>.makeStream()
+    let call = Task {
+      try await TailMethodHandler.tail(
+        cancellation: cancellation, send: { _ in },
+        awaitStop: {
+          continuation.yield(())
+          try await Task.sleep(nanoseconds: 60_000_000_000)
+        },
+        source: ScriptedTailStart(tail: tail))
+    }
+    var iterator = waiting.makeAsyncIterator()
+    _ = await iterator.next()
+    cancellation.cancel()
+    do {
+      try await call.value
+      Issue.record("the call outlived its cancellation")
+    } catch is CancellationError {}
+    #expect(tail.wasCancelled)
   }
 }

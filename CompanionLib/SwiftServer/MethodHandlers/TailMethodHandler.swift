@@ -19,7 +19,7 @@ protocol TailOperation {
 extension FileContainerTailOperation: TailOperation {}
 
 /// Starts the tail a `tail` request streams, writing its output to `consumer`.
-protocol TailStarting {
+protocol TailStarting: Sendable {
   func start(consumer: any DataConsumer) async throws -> any TailOperation
 }
 
@@ -34,6 +34,7 @@ struct TailMethodHandler {
     let responseWriter = FIFOStreamWriter(stream: responseStream)
     let fileContainer = FileContainerTranslation.rawFileContainer(from: start.container)
     try await Self.tail(
+      cancellation: context.cancellation,
       send: { try responseWriter.send($0) },
       awaitStop: {
         guard case .stop = try await requestStream.requiredNext().control
@@ -42,10 +43,26 @@ struct TailMethodHandler {
       source: RequestedTail(commandExecutor: commandExecutor, path: start.path, fileContainer: fileContainer))
   }
 
-  /// Forwards the tail `source` starts until `awaitStop` returns or throws, then cancels it.
+  /// Forwards the tail `source` starts until `awaitStop` returns or throws, or `cancellation`
+  /// reports the RPC cancelled, then cancels it.
+  ///
+  /// A tail has no natural end, so without the cancellation a server shutting down gracefully
+  /// would drain it for the whole shutdown timeout: the request stream of a client that stays
+  /// connected produces neither a stop nor an error.
   static func tail(
+    cancellation: ServerContext.RPCCancellationHandle,
     send: @escaping @Sendable (Idb_TailResponse) throws -> Void,
-    awaitStop: () async throws -> Void,
+    awaitStop: @escaping @Sendable () async throws -> Void,
+    source: any TailStarting
+  ) async throws {
+    try await withRPCCancellation(cancellation) {
+      try await forward(send: send, awaitStop: awaitStop, source: source)
+    }
+  }
+
+  private static func forward(
+    send: @escaping @Sendable (Idb_TailResponse) throws -> Void,
+    awaitStop: @Sendable () async throws -> Void,
     source: any TailStarting
   ) async throws {
     let consumer = ResponseForwardingConsumer { data in
@@ -67,7 +84,10 @@ struct TailMethodHandler {
 }
 
 /// The file in a container that a `tail` request names.
-private struct RequestedTail: TailStarting {
+// SAFETY: holds the same non-Sendable executor the handler does; the executor is a thread-safe
+// handle, as `RequestedLog` records.
+// patternlint-disable-next-line unchecked-sendable
+private struct RequestedTail: TailStarting, @unchecked Sendable {
   let commandExecutor: IDBCommandExecutor
   let path: String
   let fileContainer: String?
