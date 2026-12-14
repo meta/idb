@@ -422,7 +422,7 @@ final class CompanionServiceProvider: Idb_CompanionService.SimpleServiceProtocol
   func inject_video(request: RPCAsyncSequence<Idb_InjectVideoRequest, any Error>, response: RPCWriter<Idb_InjectVideoResponse>, context: ServerContext) async throws {
     let reader = RequestStreamReader(request)
     try await trackedBidiStreaming(context) {
-      try await InjectVideoMethodHandler(target: target)
+      try await InjectVideoMethodHandler(target: target, temporaryDirectory: commandExecutor.temporaryDirectory)
         .handle(requestStream: reader, responseStream: response, context: context)
     }
   }

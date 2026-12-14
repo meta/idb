@@ -1281,9 +1281,16 @@ message InjectAudioRequest {
 message InjectAudioResponse {}
 
 // Plays video files into the cameras of apps the companion launches while the
-// injection runs. The client sends `start` once, then `stop` (or closes its
-// stream) to end the injection.
+// injection runs. A companion on the client's machine is sent `start` once; a
+// remote companion is sent `start_upload`, `chunk` frames for the back (and
+// optional front) video, then `upload_complete`. In either mode the client
+// sends `stop` (or closes its stream) to end the injection.
 message InjectVideoRequest {
+  enum Camera {
+    CAMERA_UNSPECIFIED = 0;
+    BACK = 1;
+    FRONT = 2;
+  }
   message Start {
     // Files on the companion's host. When `front_path` is empty the front
     // camera shows `back_path` too.
@@ -1294,9 +1301,37 @@ message InjectVideoRequest {
     bool loop = 3;
   }
   message Stop {}
+  // Opens a remote injection whose video files follow as `chunk` frames
+  // terminated by `upload_complete`.
+  message StartUpload {
+    // Filename extension without a leading dot (e.g. "mp4", "mov") for the
+    // staged back video so AVFoundation can identify its container format.
+    string back_extension = 1;
+    // Filename extension for a separate front video. Must be empty when
+    // `include_front` is false.
+    string front_extension = 2;
+    // Play until stopped, rather than ending once a camera has shown the
+    // whole video.
+    bool loop = 3;
+    // Whether a separate front video follows as `FRONT` chunks. When false,
+    // the front camera shows the back video too.
+    bool include_front = 4;
+  }
+  // One raw byte slice of an uploaded video, sent after `start_upload` and
+  // before `upload_complete`.
+  message Chunk {
+    Camera camera = 1;
+    bytes data = 2;
+  }
+  // Ends the upload phase so the companion validates and starts injecting the
+  // uploaded videos. The request stream stays open for `stop` (or EOF).
+  message UploadComplete {}
   oneof control {
     Start start = 1;
     Stop stop = 2;
+    StartUpload start_upload = 3;
+    Chunk chunk = 4;
+    UploadComplete upload_complete = 5;
   }
 }
 
