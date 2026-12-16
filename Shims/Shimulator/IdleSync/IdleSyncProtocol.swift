@@ -36,6 +36,9 @@ public enum IdleSyncReason: String, CaseIterable, Sendable {
   case interaction
   /// A display link delivering frames, unless it has delivered them without a break for longer than 2 s.
   case displayLink
+  /// A view controller transition, or a scene or the app coming to the foreground, that has not finished, unless it
+  /// began more than 2 s ago.
+  case transition
 }
 
 /// What a process reports whenever it goes busy or idle, or what keeps it busy changes.

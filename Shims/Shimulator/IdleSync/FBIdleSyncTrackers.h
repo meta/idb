@@ -22,6 +22,9 @@ typedef struct {
   bool displayLinkActive;
   // The app ignores touch and key events, or stopped within the settle window.
   bool ignoringInteraction;
+  // A view controller transition, or a scene or the app coming to the foreground, has not finished, or finished within
+  // the settle window, unless it began longer ago than the cap.
+  bool transitioning;
   // Wall-clock milliseconds when the process last finished handling the end of a touch sequence or a key press, or 0
   // if it never has.
   uint64_t lastInputAt;

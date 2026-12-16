@@ -18,6 +18,7 @@ private struct TrackerProbe: IdleSyncProbe {
     for (holds, reason) in [
       (sample.mainBusy, IdleSyncReason.main), (sample.animating, .animation), (sample.scrolling, .scroll),
       (sample.ignoringInteraction, .interaction), (sample.displayLinkActive, .displayLink),
+      (sample.transitioning, .transition),
     ] where holds {
       reasons.append(reason)
     }

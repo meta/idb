@@ -131,8 +131,8 @@ public struct IdleSyncAnimation {
   }
 }
 
-/// The trackers the controller reads; the shim's observe the main run loop, Core Animation, scrolling, display links
-/// and whether the app ignores input.
+/// The trackers the controller reads; the shim's observe the main run loop, Core Animation, scrolling, display links,
+/// transitions and whether the app ignores input.
 public protocol IdleSyncProbe {
   func sample() -> IdleSyncSample
   /// `nil` restores the trackers' own threshold.

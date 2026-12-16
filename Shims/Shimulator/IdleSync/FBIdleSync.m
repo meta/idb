@@ -496,6 +496,211 @@ static void FBIdleObserveDisplayLinks(void)
   }
 }
 
+ #pragma mark - Transitions
+
+// A view controller transition, or a scene or the app coming to the foreground, that has begun and not ended. Only
+// the main thread reads or changes `sTransitions` and `sActivations`.
+@interface FBIdleTransition : NSObject
+{
+  @public
+  uint64_t _startMs;
+  bool _ended;
+}
+@end
+
+@implementation FBIdleTransition
+@end
+
+static NSMutableSet<FBIdleTransition *> *sTransitions;
+// Scenes and the app coming to the foreground, by the object their notifications carry, which is held weakly.
+static NSMapTable *sActivations;
+// The latest time an unfinished transition stops counting, or 0 when none is unfinished; written on the main thread.
+static _Atomic(uint64_t) sTransitionsUntilMs = 0;
+static _Atomic(uint64_t) sTransitionEndedMs = 0;
+static const char FBIdleTransitionKey = 0;
+
+// A transition that has not ended within this long is stuck, as when a custom transition never completes, and stops
+// counting.
+static const uint64_t FBIdleLongestTrackedTransitionMs = 2000;
+
+static uint64_t FBIdleTransitionDeadline(FBIdleTransition *transition)
+{
+  return transition->_startMs + FBIdleLongestTrackedTransitionMs;
+}
+
+// A transition past its deadline stops counting there: its deadline becomes the latest end, stored before the
+// published deadline it raised is lowered, which a sample reads first, so a sample in between sees one or the other.
+static void FBIdlePublishTransitions(uint64_t now)
+{
+  uint64_t until = 0;
+  for (FBIdleTransition *transition in [[sTransitions copy] autorelease]) {
+    uint64_t deadline = FBIdleTransitionDeadline(transition);
+    if (deadline <= now) {
+      [sTransitions removeObject:transition];
+      FBIdleStoreLatest(&sTransitionEndedMs, deadline);
+    } else {
+      until = MAX(until, deadline);
+    }
+  }
+  for (id object in [[sActivations keyEnumerator] allObjects]) {
+    FBIdleTransition *transition = [sActivations objectForKey:object];
+    if (transition == nil || ![sTransitions containsObject:transition]) {
+      [sActivations removeObjectForKey:object];
+    }
+  }
+  atomic_store(&sTransitionsUntilMs, until);
+}
+
+static FBIdleTransition *FBIdleBeginTransition(void)
+{
+  uint64_t now = FBIdleNowMs();
+  FBIdleTransition *transition = [[[FBIdleTransition alloc] init] autorelease];
+  transition->_startMs = now;
+  [sTransitions addObject:transition];
+  FBIdlePublishTransitions(now);
+  return transition;
+}
+
+static void FBIdleEndTransition(FBIdleTransition *transition)
+{
+  if (transition == nil || transition->_ended) {
+    return;
+  }
+  transition->_ended = true;
+  if (![sTransitions containsObject:transition]) {
+    // Already past its deadline, where it stopped counting.
+    return;
+  }
+  uint64_t now = FBIdleNowMs();
+  [sTransitions removeObject:transition];
+  FBIdleStoreLatest(&sTransitionEndedMs, MIN(now, FBIdleTransitionDeadline(transition)));
+  FBIdlePublishTransitions(now);
+}
+
+static void (*sOriginalViewWillAppear)(id, SEL, BOOL);
+static void (*sOriginalViewWillDisappear)(id, SEL, BOOL);
+
+// The view controllers a transition moves share its coordinator, which runs the completion once the transition
+// finishes or is cancelled. The coordinator holds the transition; nothing here holds a view controller.
+static void FBIdleNoteTransitionCoordinator(UIViewController *viewController)
+{
+  if (pthread_main_np() == 0) {
+    return;
+  }
+  id<UIViewControllerTransitionCoordinator> coordinator = viewController.transitionCoordinator;
+  if (coordinator == nil || objc_getAssociatedObject(coordinator, &FBIdleTransitionKey) != nil) {
+    return;
+  }
+  FBIdleTransition *transition = FBIdleBeginTransition();
+  objc_setAssociatedObject(coordinator, &FBIdleTransitionKey, transition, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  BOOL queued = [coordinator
+                 animateAlongsideTransition:nil
+                 completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+                   if (pthread_main_np() != 0) {
+                     FBIdleEndTransition(transition);
+                   } else {
+                     dispatch_async(dispatch_get_main_queue(), ^{
+                       FBIdleEndTransition(transition);
+                     });
+                   }
+                 }];
+  if (!queued) {
+    FBIdleEndTransition(transition);
+  }
+}
+
+static void FBIdleViewWillAppear(UIViewController *viewController, SEL selector, BOOL animated)
+{
+  sOriginalViewWillAppear(viewController, selector, animated);
+  FBIdleNoteTransitionCoordinator(viewController);
+}
+
+static void FBIdleViewWillDisappear(UIViewController *viewController, SEL selector, BOOL animated)
+{
+  sOriginalViewWillDisappear(viewController, selector, animated);
+  FBIdleNoteTransitionCoordinator(viewController);
+}
+
+static void FBIdleBeginActivation(NSNotification *notification)
+{
+  if (notification.object == nil) {
+    return;
+  }
+  // One that never ended is replaced, so each time the object comes to the foreground is tracked from its start.
+  FBIdleTransition *previous = [sActivations objectForKey:notification.object];
+  if (previous != nil) {
+    [sTransitions removeObject:previous];
+  }
+  [sActivations setObject:FBIdleBeginTransition() forKey:notification.object];
+}
+
+static void FBIdleEndActivation(NSNotification *notification)
+{
+  if (notification.object == nil) {
+    return;
+  }
+  FBIdleTransition *transition = [sActivations objectForKey:notification.object];
+  if (transition != nil) {
+    [transition retain];
+    [sActivations removeObjectForKey:notification.object];
+    FBIdleEndTransition(transition);
+    [transition release];
+  }
+}
+
+// The observers stay registered for the life of the process.
+static NSMutableArray<id<NSObject>> *sNotificationObservers;
+
+static void FBIdleObserveNotifications(NSArray<NSNotificationName> *names, void (*handler)(NSNotification *))
+{
+  for (NSNotificationName name in names) {
+    id<NSObject> observer = [NSNotificationCenter.defaultCenter addObserverForName:name
+                                                                            object:nil
+                                                                             queue:nil
+                                                                        usingBlock:^(NSNotification *notification) {
+                                                                          if (pthread_main_np() != 0) {
+                                                                            handler(notification);
+                                                                          }
+                                                                        }];
+    [sNotificationObservers addObject:observer];
+  }
+}
+
+static void FBIdleObserveTransitions(void)
+{
+  sTransitions = [[NSMutableSet alloc] init];
+  sNotificationObservers = [[NSMutableArray alloc] init];
+  sActivations =
+  [[NSMapTable alloc] initWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                            valueOptions:NSPointerFunctionsStrongMemory
+                                capacity:2];
+  Method willAppear = class_getInstanceMethod([UIViewController class], @selector(viewWillAppear:));
+  if (willAppear != NULL) {
+    sOriginalViewWillAppear = (void *)method_getImplementation(willAppear);
+    method_setImplementation(willAppear, (IMP)FBIdleViewWillAppear);
+  }
+  Method willDisappear = class_getInstanceMethod([UIViewController class], @selector(viewWillDisappear:));
+  if (willDisappear != NULL) {
+    sOriginalViewWillDisappear = (void *)method_getImplementation(willDisappear);
+    method_setImplementation(willDisappear, (IMP)FBIdleViewWillDisappear);
+  }
+  // A scene comes to the foreground inactive and takes input once it activates; an app without scenes, likewise.
+  FBIdleObserveNotifications(
+    @[UISceneWillEnterForegroundNotification, UIApplicationWillEnterForegroundNotification],
+    FBIdleBeginActivation
+  );
+  FBIdleObserveNotifications(
+    @[
+      UISceneDidActivateNotification,
+      UISceneDidEnterBackgroundNotification,
+      UISceneDidDisconnectNotification,
+      UIApplicationDidBecomeActiveNotification,
+      UIApplicationDidEnterBackgroundNotification,
+    ],
+    FBIdleEndActivation
+  );
+}
+
  #pragma mark - Sampling
 
 FBIdleSyncSample FBIdleSyncSampleNow(void)
@@ -518,6 +723,9 @@ FBIdleSyncSample FBIdleSyncSampleNow(void)
   bool frameInProgress = atomic_load(&sFramesInProgress) > 0;
   uint64_t lastFrame = atomic_load(&sLastFrameMs);
   uint64_t interactionResumed = atomic_load(&sInteractionResumedMs);
+  // The deadline before the end: an ending transition stores its end before it clears its deadline.
+  uint64_t transitionsUntil = atomic_load(&sTransitionsUntilMs);
+  uint64_t transitionEnded = atomic_load(&sTransitionEndedMs);
   // Each condition holds through the settle window after it last held; one that ended after `now` was read holds.
   FBIdleSyncSample sample = {
     .mainBusy = working || lastWorkEnd + FBIdleQuietWindowMs > now,
@@ -525,11 +733,15 @@ FBIdleSyncSample FBIdleSyncSampleNow(void)
     .scrolling = lastScroll + FBIdleQuietWindowMs > now,
     .displayLinkActive = frameInProgress || lastFrame + FBIdleQuietWindowMs > now,
     .ignoringInteraction = atomic_load(&sIgnoringInteraction) || interactionResumed + FBIdleQuietWindowMs > now,
+    .transitioning = MAX(transitionsUntil, transitionEnded) + FBIdleQuietWindowMs > now,
     .lastInputAt = atomic_load(&sLastInputMs),
     .at = now,
   };
-  sample.idleSince =
-  MAX(MAX(MAX(lastWorkEnd, animationsUntil), MAX(lastScroll, interactionResumed)), lastFrame) + FBIdleQuietWindowMs;
+  sample.idleSince = MAX(
+    MAX(MAX(lastWorkEnd, animationsUntil), MAX(lastScroll, interactionResumed)),
+    MAX(lastFrame, MAX(transitionsUntil, transitionEnded))
+  )
+  + FBIdleQuietWindowMs;
   return sample;
 }
 
@@ -558,6 +770,7 @@ __attribute__((constructor)) static void FBIdleSyncLoad(void)
     FBIdleObserveScrolling();
     FBIdleObserveInput();
     FBIdleObserveDisplayLinks();
+    FBIdleObserveTransitions();
     // The main run loop observer is installed on the main thread once the app's run loop exists.
     dispatch_async(dispatch_get_main_queue(), ^{
       FBIdleObserveHostReads();
