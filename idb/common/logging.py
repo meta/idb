@@ -11,9 +11,9 @@ import inspect
 import logging
 import time
 from asyncio import CancelledError
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from types import TracebackType
-from typing import Any, AsyncContextManager
+from typing import Any, AsyncContextManager, cast, TypeVar
 
 import idb.common.plugin as plugin
 from idb.common.types import LoggingMetadata
@@ -25,6 +25,8 @@ logger: logging.Logger = logging.getLogger("idb")
 # A cancelled asyncio task raises asyncio.CancelledError, which is not related
 # to concurrent.futures.CancelledError and does not subclass Exception.
 _CANCELLATIONS = (asyncio.CancelledError, CancelledError)
+
+_FunctionT = TypeVar("_FunctionT", bound=Callable[..., Any])
 
 
 def _monotonic() -> float:
@@ -87,7 +89,7 @@ class log_call(AsyncContextManager[None]):
             )
         return False
 
-    def __call__(self, function) -> Any:  # pyre-ignore
+    def __call__(self, function: _FunctionT) -> _FunctionT:
         _name = self.name or function.__name__
 
         @functools.wraps(function)
@@ -129,7 +131,7 @@ class log_call(AsyncContextManager[None]):
                 raise ex
 
         @functools.wraps(function)
-        async def _async_gen_wrapper(*args, **kwargs) -> Any:  # pyre-ignore
+        async def _async_gen_wrapper(*args: Any, **kwargs: Any) -> Any:
             logger.debug(f"{_name} started")
             (_metadata, start) = _initial_info(args, self.metadata)
             await plugin.before_invocation(name=_name, metadata=_metadata)
@@ -162,6 +164,6 @@ class log_call(AsyncContextManager[None]):
                 raise ex
 
         if inspect.isasyncgenfunction(function):
-            return _async_gen_wrapper
+            return cast(_FunctionT, _async_gen_wrapper)
         else:
-            return _async_wrapper
+            return cast(_FunctionT, _async_wrapper)
