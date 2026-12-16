@@ -40,3 +40,26 @@ FBIdleSyncSample FBIdleSyncSampleNow(void);
 void FBIdleSyncSetBusyThreshold(uint64_t milliseconds);
 
 extern const uint64_t FBIdleSyncDefaultBusyThresholdMs;
+
+// A Core Animation animation as it is added to a layer, for the Swift bootstrap's `FBIdleSyncMeasureAnimation`:
+// its `CAMediaTiming` values, and the fields `IdleSyncAnimation` documents.
+typedef struct {
+  double duration;
+  double repeatCount;
+  double repeatDuration;
+  bool autoreverses;
+  double speed;
+  double beginTime;
+  bool beginTimeIsRelative;
+  bool beginTimeModeKnown;
+  double layerTime;
+  double layerSpeed;
+  double transactionDuration;
+} FBIdleSyncAnimation;
+
+// What `FBIdleSyncMeasureAnimation` answers: `IdleSyncAnimation.busySeconds`, negative when it is not tracked,
+// and `busyFromCommit`.
+typedef struct {
+  double seconds;
+  bool fromCommit;
+} FBIdleSyncAnimationBusy;

@@ -30,6 +30,107 @@ public struct IdleSyncSample: Equatable, Sendable {
   }
 }
 
+/// A Core Animation animation as it is added to a layer, and how long it keeps the process busy. Times are in seconds.
+public struct IdleSyncAnimation {
+  /// An animation that runs longer than this is a spinner or a loop, which never ends while the UI waits.
+  private static let longestTrackedSeconds = 2.0
+  /// An animation that starts later than this is scheduled work, like a timer, which does not keep the process busy.
+  private static let longestTrackedDelaySeconds = 2.0
+
+  /// One cycle; 0 takes the enclosing transaction's.
+  private let duration: Double
+  private let repeatCount: Double
+  private let repeatDuration: Double
+  private let autoreverses: Bool
+  private let speed: Double
+  /// In the layer's time, or, when `beginTimeIsRelative`, seconds of host time from when the transaction commits: how
+  /// UIKit adds an animation with a delay. 0 starts it when the transaction commits.
+  private let beginTime: Double
+  private let beginTimeIsRelative: Bool
+  /// Whether the runtime says how `beginTime` counts. Without it, a positive begin time that would already have passed
+  /// in the layer's time, which is never worth adding, is taken as a delay.
+  private let beginTimeModeKnown: Bool
+  /// The layer's time now.
+  private let layerTime: Double
+  /// How fast the layer's time runs against the host clock: the product of its and its ancestors' speeds.
+  private let layerSpeed: Double
+  /// The enclosing transaction's duration.
+  private let transactionDuration: Double
+
+  public init(
+    duration: Double, repeatCount: Double, repeatDuration: Double, autoreverses: Bool, speed: Double,
+    beginTime: Double, beginTimeIsRelative: Bool, beginTimeModeKnown: Bool, layerTime: Double, layerSpeed: Double,
+    transactionDuration: Double
+  ) {
+    self.duration = duration
+    self.repeatCount = repeatCount
+    self.repeatDuration = repeatDuration
+    self.autoreverses = autoreverses
+    self.speed = speed
+    self.beginTime = beginTime
+    self.beginTimeIsRelative = beginTimeIsRelative
+    self.beginTimeModeKnown = beginTimeModeKnown
+    self.layerTime = layerTime
+    self.layerSpeed = layerSpeed
+    self.transactionDuration = transactionDuration
+  }
+
+  /// How long from now until it ends, waiting out any delay first; `nil` when it is not tracked: it runs or waits too
+  /// long, repeats forever, has already ended, or its layer's time stands still or runs backwards towards a begin
+  /// time in it.
+  public var busySeconds: Double? { busy?.seconds }
+
+  /// Whether `busySeconds` counts from when the transaction commits, rather than from a begin time in the layer's
+  /// time, which the commit does not move.
+  public var busyFromCommit: Bool { busy?.fromCommit ?? false }
+
+  private var busy: (seconds: Double, fromCommit: Bool)? {
+    var cycle = duration > 0 ? duration : transactionDuration
+    if cycle <= 0 {
+      cycle = 0.25
+    }
+    var total = cycle
+    if repeatDuration > 0 {
+      total = repeatDuration
+    } else if repeatCount > 1 {
+      total = cycle * repeatCount
+    }
+    if autoreverses {
+      total *= 2
+    }
+    // A negative speed plays backwards, which takes as long.
+    let clockSpeed = abs(layerSpeed)
+    guard clockSpeed > 0, speed != 0 else {
+      return nil
+    }
+    let running = total / (clockSpeed * abs(speed))
+    guard running.isFinite, running <= Self.longestTrackedSeconds else {
+      return nil
+    }
+    // Seconds until it starts, negative once it has: a begin time in the layer's time is reached at the layer's speed.
+    var start = 0.0
+    var fromCommit = true
+    if beginTimeIsRelative {
+      start = beginTime
+    } else if beginTime != 0 {
+      guard layerSpeed > 0 else {
+        return nil
+      }
+      start = (beginTime - layerTime) / layerSpeed
+      fromCommit = false
+      if !beginTimeModeKnown, beginTime > 0, start + running <= 0 {
+        start = beginTime
+        fromCommit = true
+      }
+    }
+    // An animation that has already ended keeps nothing busy.
+    guard start.isFinite, start <= Self.longestTrackedDelaySeconds, start + running > 0 else {
+      return nil
+    }
+    return (start + running, fromCommit)
+  }
+}
+
 /// The trackers the controller reads; the shim's observe the main run loop, Core Animation, scrolling, display links
 /// and whether the app ignores input.
 public protocol IdleSyncProbe {

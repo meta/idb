@@ -26,8 +26,6 @@ const uint64_t FBIdleSyncDefaultBusyThresholdMs = 8;
 
 // How long every condition must have stopped holding before the process counts as idle.
 static const uint64_t FBIdleQuietWindowMs = 100;
-// An animation longer than this is a spinner or a loop, which never ends while the UI waits.
-static const double FBIdleLongestTrackedAnimationSeconds = 2.0;
 // A display link that has delivered frames without a break for longer than this drives a loop, for the same reason.
 static const uint64_t FBIdleLongestTrackedFramesMs = 2000;
 // On the main thread, a gap in a link's frames shorter than this is not a break: the main thread was stalled, which
@@ -41,6 +39,9 @@ static _Atomic(bool) sMainAwake = false;
 static _Atomic(uint64_t) sMainWakeAtMs = 0;
 static _Atomic(uint64_t) sMainLastWorkEndMs = 0;
 static _Atomic(uint64_t) sAnimationsUntilMs = 0;
+// The longest an animation added on the main thread in the current wake keeps the process busy, counted from when
+// the wake's transaction commits, before the main run loop sleeps. Only the main thread touches it.
+static uint64_t sMainAnimationsPendingMs = 0;
 static _Atomic(uint64_t) sLastScrollMs = 0;
 static _Atomic(uint64_t) sLastFrameMs = 0;
 static _Atomic(int) sFramesInProgress = 0;
@@ -58,6 +59,8 @@ static _Atomic(uint64_t) sReadingSinceMs = 0;
 
 // Implemented by the Swift bootstrap, which runs the Shimulator client.
 extern void FBIdleSyncStartClient(void);
+// Implemented by the Swift bootstrap: how long from now an animation keeps the process busy.
+extern FBIdleSyncAnimationBusy FBIdleSyncMeasureAnimation(FBIdleSyncAnimation animation);
 
 static uint64_t FBIdleNowMs(void)
 {
@@ -107,6 +110,11 @@ static void FBIdleObserveMainRunLoop(void)
         FBIdleNoteInteraction(now);
       } else {
         FBIdleNoteInteraction(now);
+        // Core Animation has committed the wake's transaction by now: this observer runs after its own.
+        if (sMainAnimationsPendingMs != 0) {
+          FBIdleStoreLatest(&sAnimationsUntilMs, now + sMainAnimationsPendingMs);
+          sMainAnimationsPendingMs = 0;
+        }
         // A wall clock that stepped back reads as no work, rather than as work that never ends.
         uint64_t wakeAt = atomic_load(&sMainWakeAtMs);
         uint64_t work = now > wakeAt ? now - wakeAt : 0;
@@ -127,7 +135,16 @@ static void FBIdleObserveMainRunLoop(void)
 
 static void (*sOriginalAddAnimation)(id, SEL, CAAnimation *, NSString *);
 
-// 0 when the layer or an ancestor is paused: its time stands still, so its animations never end.
+// Core Animation's private `beginTimeMode`: "relative" counts `beginTime` from when the transaction commits, which is
+// how UIKit adds an animation with a delay.
+@interface CAAnimation (FBIdleBeginTimeMode)
+@property (nonatomic, readonly, copy) NSString *beginTimeMode;
+@end
+
+static BOOL sAnimationsHaveBeginTimeMode;
+
+// The product of the speeds of the layer and its ancestors: how fast its time runs against the host clock. 0 when the
+// layer or an ancestor is paused: its time stands still, so its animations never end.
 static double FBIdleEffectiveSpeed(CALayer *layer)
 {
   double speed = 1;
@@ -137,42 +154,64 @@ static double FBIdleEffectiveSpeed(CALayer *layer)
   return speed;
 }
 
+// Whether `animation`'s begin time counts from when the transaction commits; `nil` when the runtime does not say. The
+// getter is private, so a runtime where it raises reads as one that does not say, rather than crashing the app.
+static NSNumber *FBIdleBeginTimeIsRelative(CAAnimation *animation)
+{
+  if (!sAnimationsHaveBeginTimeMode) {
+    return nil;
+  }
+  @try {
+    id mode = animation.beginTimeMode;
+    return @([mode isKindOfClass:[NSString class]] && [mode isEqualToString:@"relative"]);
+  } @catch (NSException *exception) {
+    return nil;
+  }
+}
+
 static void FBIdleAddAnimation(CALayer *layer, SEL selector, CAAnimation *animation, NSString *key)
 {
   sOriginalAddAnimation(layer, selector, animation, key);
   if (animation == nil) {
     return;
   }
-  double duration = animation.duration > 0 ? animation.duration : [CATransaction animationDuration];
-  if (duration <= 0) {
-    duration = 0.25;
-  }
-  double total = duration;
-  if (animation.repeatDuration > 0) {
-    total = animation.repeatDuration;
-  } else if (animation.repeatCount > 1) {
-    total = duration * animation.repeatCount;
-  }
-  if (animation.autoreverses) {
-    total *= 2;
-  }
-  double delay = animation.beginTime > 0 ? MAX(0, animation.beginTime - CACurrentMediaTime()) : 0;
-  // A negative speed plays backwards, which takes as long.
-  double speed = fabs(FBIdleEffectiveSpeed(layer) * animation.speed);
-  if (!(speed > 0)) {
+  double beginTime = animation.beginTime;
+  NSNumber *mode = beginTime != 0 ? FBIdleBeginTimeIsRelative(animation) : @NO;
+  BOOL relative = mode.boolValue;
+  FBIdleSyncAnimation timing = {
+    .duration = animation.duration,
+    .repeatCount = animation.repeatCount,
+    .repeatDuration = animation.repeatDuration,
+    .autoreverses = animation.autoreverses,
+    .speed = animation.speed,
+    .beginTime = beginTime,
+    .beginTimeIsRelative = relative,
+    .beginTimeModeKnown = mode != nil,
+    // Read only for a begin time in the layer's own time, the only kind measured against it.
+    .layerTime = beginTime != 0 && !relative ? [layer convertTime:CACurrentMediaTime() fromLayer:nil] : 0,
+    .layerSpeed = FBIdleEffectiveSpeed(layer),
+    .transactionDuration = animation.duration > 0 ? 0 : [CATransaction animationDuration],
+  };
+  FBIdleSyncAnimationBusy busy = FBIdleSyncMeasureAnimation(timing);
+  if (busy.seconds < 0) {
     return;
   }
-  double seconds = (total + delay) / speed;
-  if (!isfinite(seconds) || seconds > FBIdleLongestTrackedAnimationSeconds) {
-    return;
+  uint64_t milliseconds = (uint64_t)(busy.seconds * 1000);
+  FBIdleStoreLatest(&sAnimationsUntilMs, FBIdleNowMs() + milliseconds);
+  // Its time may start when the transaction commits, which on the main thread can be well after it is added.
+  if (busy.fromCommit && pthread_main_np() != 0) {
+    sMainAnimationsPendingMs = MAX(sMainAnimationsPendingMs, milliseconds);
   }
-  FBIdleStoreLatest(&sAnimationsUntilMs, FBIdleNowMs() + (uint64_t)(seconds * 1000));
 }
 
 static void FBIdleObserveAnimations(void)
 {
   Method method = class_getInstanceMethod([CALayer class], @selector(addAnimation:forKey:));
-  // Set before the swap, so a call that races it never reaches an unset original.
+  // Set before the swap, so a call that races it never reaches an unset original or an unread mode.
+  Method mode = class_getInstanceMethod([CAAnimation class], @selector(beginTimeMode));
+  char *modeType = mode == NULL ? NULL : method_copyReturnType(mode);
+  sAnimationsHaveBeginTimeMode = modeType != NULL && modeType[0] == '@';
+  free(modeType);
   sOriginalAddAnimation = (void *)method_getImplementation(method);
   method_setImplementation(method, (IMP)FBIdleAddAnimation);
 }

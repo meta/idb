@@ -31,6 +31,19 @@ private struct TrackerProbe: IdleSyncProbe {
   }
 }
 
+/// Called by the Core Animation tracker for each animation added.
+// patternlint-disable-next-line cdecl-unsupported
+@_cdecl("FBIdleSyncMeasureAnimation")
+func FBIdleSyncMeasureAnimation(_ animation: FBIdleSyncAnimation) -> FBIdleSyncAnimationBusy {
+  let timing = IdleSyncAnimation(
+    duration: animation.duration, repeatCount: animation.repeatCount, repeatDuration: animation.repeatDuration,
+    autoreverses: animation.autoreverses, speed: animation.speed, beginTime: animation.beginTime,
+    beginTimeIsRelative: animation.beginTimeIsRelative, beginTimeModeKnown: animation.beginTimeModeKnown,
+    layerTime: animation.layerTime,
+    layerSpeed: animation.layerSpeed, transactionDuration: animation.transactionDuration)
+  return FBIdleSyncAnimationBusy(seconds: timing.busySeconds ?? -1, fromCommit: timing.busyFromCommit)
+}
+
 /// Called once, at load, by an armed process; the trackers are already running.
 // `@_cdecl`, not `@c @implementation`: the open-source build supports Swift 6.2.
 // patternlint-disable-next-line cdecl-unsupported
