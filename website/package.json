@@ -36,7 +36,7 @@
     "@babel/helpers": ">=7.26.10",
     "@babel/runtime": ">=7.26.10",
     "on-headers": ">=1.1.0",
-    "http-proxy-middleware": "^2.0.10",
+    "http-proxy-middleware": "^2.0.12",
     "webpack-dev-server": ">=5.2.1",
     "mdast-util-to-hast": ">=13.2.1",
     "qs": ">=6.14.2",
