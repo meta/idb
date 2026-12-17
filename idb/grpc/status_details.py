@@ -4,7 +4,8 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
-"""The retry verdict the companion attaches to a failed UI automation call.
+"""What the companion attaches to a failed UI automation call: its retry
+verdict, and the idb-wide error code of the failure when it has one.
 
 It travels in `grpc-status-details-bin` as a `google.rpc.Status` holding a
 `google.rpc.ErrorInfo`. The client does not depend on googleapis, so the few
@@ -16,7 +17,7 @@ from typing import Any
 
 from grpclib.const import Status
 from grpclib.encoding.base import StatusDetailsCodecBase
-from idb.common.types import RetryVerdict
+from idb.common.types import FailureDetails, RetryVerdict
 
 _ERROR_INFO_TYPE_URL = b"type.googleapis.com/google.rpc.ErrorInfo"
 _DOMAIN = "idb"
@@ -79,9 +80,9 @@ def _error_info(data: bytes) -> tuple[str, str, dict[str, str]]:
     return fields.get(1, ""), fields.get(2, ""), metadata
 
 
-def retry_verdict(data: bytes) -> RetryVerdict | None:
-    """The verdict in a serialized `google.rpc.Status`, or None when it has
-    none or cannot be read."""
+def _metadata(data: bytes) -> dict[str, str] | None:
+    """The metadata of the first idb `ErrorInfo` in a serialized
+    `google.rpc.Status`, or None when it has none or cannot be read."""
     try:
         for number, detail in _fields(data):
             if number != 3 or not isinstance(detail, bytes):
@@ -90,27 +91,41 @@ def retry_verdict(data: bytes) -> RetryVerdict | None:
             info = packed.get(2)
             if packed.get(1) != _ERROR_INFO_TYPE_URL or not isinstance(info, bytes):
                 continue
-            reason, domain, metadata = _error_info(info)
-            if reason != _REASON or domain != _DOMAIN:
-                continue
-            if "retry" not in metadata or "retry_reason" not in metadata:
-                return None
-            return RetryVerdict(
-                verdict=metadata["retry"], reason=metadata["retry_reason"]
-            )
+            found, domain, metadata = _error_info(info)
+            if found == _REASON and domain == _DOMAIN:
+                return metadata
     except ValueError:
         # Includes UnicodeDecodeError.
         return None
     return None
 
 
-class RetryVerdictCodec(StatusDetailsCodecBase):
-    """Decodes status details to a `RetryVerdict`, or None."""
+def retry_verdict(data: bytes) -> RetryVerdict | None:
+    """The verdict in a serialized `google.rpc.Status`, or None when it has
+    none or cannot be read."""
+    metadata = _metadata(data)
+    if metadata is None or "retry" not in metadata or "retry_reason" not in metadata:
+        return None
+    return RetryVerdict(verdict=metadata["retry"], reason=metadata["retry_reason"])
+
+
+def error_code(data: bytes) -> str | None:
+    """The idb-wide error code in a serialized `google.rpc.Status`, or None
+    when it has none or cannot be read."""
+    metadata = _metadata(data)
+    return (metadata or {}).get("error_code") or None
+
+
+class FailureDetailsCodec(StatusDetailsCodecBase):
+    """Decodes status details to the `FailureDetails` they carry, or None."""
 
     def encode(self, status: Status, message: str | None, details: Any) -> bytes:
         raise NotImplementedError("the idb client never sends status details")
 
     def decode(
         self, status: Status, message: str | None, data: bytes
-    ) -> RetryVerdict | None:
-        return retry_verdict(data)
+    ) -> FailureDetails | None:
+        retry, code = retry_verdict(data), error_code(data)
+        if retry is None and code is None:
+            return None
+        return FailureDetails(retry=retry, error_code=code)

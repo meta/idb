@@ -9,9 +9,9 @@ import unittest
 
 from grpclib.const import Status
 from grpclib.exceptions import GRPCError
-from idb.common.types import IdbException, RetryVerdict
+from idb.common.types import FailureDetails, IdbException, RetryVerdict
 from idb.grpc.client import log_and_handle_exceptions
-from idb.grpc.status_details import retry_verdict, RetryVerdictCodec
+from idb.grpc.status_details import error_code, FailureDetailsCodec, retry_verdict
 from idb.utils.testing import TestCase
 
 
@@ -78,9 +78,37 @@ class RetryVerdictTests(unittest.TestCase):
 
     def test_the_codec_decodes_to_the_verdict(self) -> None:
         self.assertEqual(
-            RetryVerdictCodec().decode(Status.INTERNAL, "m", _status(VERDICT)),
-            RetryVerdict(verdict="safe_after_reread", reason="nothing_written"),
+            FailureDetailsCodec().decode(Status.INTERNAL, "m", _status(VERDICT)),
+            FailureDetails(
+                retry=RetryVerdict(
+                    verdict="safe_after_reread", reason="nothing_written"
+                ),
+                error_code=None,
+            ),
         )
+        self.assertIsNone(FailureDetailsCodec().decode(Status.INTERNAL, "m", b""))
+
+
+class ErrorCodeTests(unittest.TestCase):
+    def test_the_error_code_is_read_from_the_status_details(self) -> None:
+        details = _status({**VERDICT, "error_code": "voiceover_starting"})
+        self.assertEqual(error_code(details), "voiceover_starting")
+        self.assertEqual(
+            FailureDetailsCodec().decode(Status.INTERNAL, "m", details),
+            FailureDetails(
+                retry=RetryVerdict(
+                    verdict="safe_after_reread", reason="nothing_written"
+                ),
+                error_code="voiceover_starting",
+            ),
+        )
+        # A failure without a code, an ErrorInfo from elsewhere, or unreadable
+        # details have none.
+        self.assertIsNone(error_code(_status(VERDICT)))
+        self.assertIsNone(
+            error_code(_status({"error_code": "voiceover_off"}, domain="example.com"))
+        )
+        self.assertIsNone(error_code(b"\xff"))
 
 
 async def _raise_through_the_client(error: GRPCError) -> None:
@@ -102,15 +130,21 @@ class IdbExceptionTests(TestCase):
     ) -> None:
         verdict = RetryVerdict(verdict="unsafe", reason="outcome_unknown")
         error = await self._raised(
-            GRPCError(Status.INTERNAL, "did not answer", verdict)
+            GRPCError(
+                Status.INTERNAL,
+                "did not answer",
+                FailureDetails(retry=verdict, error_code="voiceover_starting"),
+            )
         )
         self.assertEqual(error.args, ("did not answer",))
         self.assertEqual(error.retry, verdict)
+        self.assertEqual(error.error_code, "voiceover_starting")
 
     async def test_no_details_means_no_verdict(self) -> None:
         error = await self._raised(GRPCError(Status.INTERNAL, "did not answer"))
         self.assertEqual(error.args, ("did not answer",))
         self.assertIsNone(error.retry)
+        self.assertIsNone(error.error_code)
 
     def test_a_raised_exception_has_no_verdict_by_default(self) -> None:
         self.assertIsNone(IdbException("boom").retry)

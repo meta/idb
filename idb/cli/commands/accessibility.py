@@ -41,6 +41,8 @@ from idb.common.types import (
     QuiescenceTargetChanged,
     QuiescenceTargetExited,
     QuiescenceTouchesCompleted,
+    VOICEOVER_TRUNCATION_REASONS,
+    VoiceOverSpokenEntry,
 )
 
 
@@ -473,6 +475,139 @@ class AccessibilityVoiceOverFocusCommand(ClientCommand):
             ),
         )
         print(info.json)
+
+
+# `AccessibilityVoiceOverSpeechRequest.limit` is a uint32.
+VOICEOVER_SPEECH_LIMIT_MAX = 2**32 - 1
+
+
+# One sentence on stderr for each reason present, saying what happened and what
+# to do.
+VOICEOVER_TRUNCATION_REASON_SENTENCES: dict[str, str] = {
+    "before_capture": (
+        "Some text may be truncated: VoiceOver announced it before idb started "
+        "capturing. Make VoiceOver say it again, then read again. Turn VoiceOver "
+        "on with `idb set voiceover enable` to capture from the start."
+    ),
+    "not_provided": (
+        "Some text may be truncated: VoiceOver did not provide its full "
+        'announcement, as for its "VoiceOver on" announcement. idb cannot get '
+        "more of this text."
+    ),
+    "still_arriving": (
+        "Some text may be truncated: the full announcement did not arrive within "
+        "1 s. Read again."
+    ),
+    "unsupported_format": (
+        "Some text may be truncated: VoiceOver gave the full announcement in a "
+        "format this idb does not support, as for iOS 27 alerts. Compare the "
+        "text as a prefix, or update idb."
+    ),
+    "unavailable": (
+        "Some text may be truncated: idb could not get VoiceOver's full "
+        "announcements. Read again, and restart idb_companion if this continues."
+    ),
+}
+
+
+def _voiceover_spoken_line(entry: VoiceOverSpokenEntry) -> str:
+    if entry.truncation_reason is None:
+        return entry.text
+    return (
+        f"{entry.text} [may be truncated: {entry.truncation_reason.replace('_', ' ')}]"
+    )
+
+
+def _voiceover_spoken_object(entry: VoiceOverSpokenEntry) -> dict[str, object]:
+    spoken: dict[str, object] = {
+        "text": entry.text,
+        "parts": entry.parts,
+        "time": entry.time,
+    }
+    if entry.truncation_reason is not None:
+        spoken["truncation_reason"] = entry.truncation_reason
+    return spoken
+
+
+def _voiceover_truncation_sentences(entries: list[VoiceOverSpokenEntry]) -> list[str]:
+    present = {entry.truncation_reason for entry in entries} - {None}
+    known = [
+        VOICEOVER_TRUNCATION_REASON_SENTENCES[reason]
+        for reason in VOICEOVER_TRUNCATION_REASONS
+        if reason in present
+    ]
+    unknown = sorted(
+        reason
+        for reason in present
+        if reason is not None and reason not in VOICEOVER_TRUNCATION_REASON_SENTENCES
+    )
+    return known + [
+        f"Some text may be truncated, for a reason this idb does not know ({reason}). "
+        "Update idb."
+        for reason in unknown
+    ]
+
+
+class AccessibilityVoiceOverSpeechCommand(ClientCommand):
+    @property
+    def description(self) -> str:
+        return (
+            "Prints what VoiceOver announced, newest first, in VoiceOver's own "
+            "words. Once VoiceOver is on, idb captures VoiceOver's full "
+            'announcements, with their parts joined by ", " as the Caption Panel '
+            "shows them. When a full announcement is not available, idb falls back "
+            "to VoiceOver's short speech history, which keeps at most 64 "
+            "characters (UTF-16 code units) of each entry, and marks such a text "
+            'that long "[may be truncated: <reason>]" (truncation_reason with '
+            "--json): before_capture, not_provided, still_arriving, "
+            "unsupported_format or unavailable. In a test, compare the text "
+            "exactly when there is no truncation_reason, and as a prefix when there "
+            "is one. idb starts capturing when `idb set voiceover enable` turns "
+            "VoiceOver on, or else the first time this command runs. A failed "
+            "read prints its message on stderr. With --json, it also prints "
+            '{"error": ...} on stdout, as `ui wait` does, with "error_code" when '
+            "the failure has one: voiceover_off or voiceover_starting. Argument "
+            "errors and a lost connection print only the message, as for any "
+            "command."
+        )
+
+    @property
+    def name(self) -> str:
+        return "voiceover-speech"
+
+    def add_parser_arguments(self, parser: ArgumentParser) -> None:
+        super().add_parser_arguments(parser)
+        parser.add_argument(
+            "--limit",
+            type=int,
+            default=None,
+            metavar="N",
+            help="Print the latest N entries, newest first (default: the latest one)",
+        )
+
+    async def run_with_client(self, args: Namespace, client: Client) -> None:
+        limit = args.limit
+        if limit is not None and not 1 <= limit <= VOICEOVER_SPEECH_LIMIT_MAX:
+            raise IdbException(
+                f"--limit must be a whole number from 1 to "
+                f"{VOICEOVER_SPEECH_LIMIT_MAX} (got {limit})"
+            )
+        try:
+            speech = await client.accessibility_voiceover_speech(limit=limit)
+        except IdbException as e:
+            if args.json:
+                failure: dict[str, object] = {"error": str(e)}
+                if e.error_code is not None:
+                    failure["error_code"] = e.error_code
+                print(json.dumps(failure))
+            raise
+        if args.json:
+            print(json.dumps([_voiceover_spoken_object(e) for e in speech.entries]))
+        else:
+            for entry in speech.entries:
+                print(_voiceover_spoken_line(entry))
+        for sentence in _voiceover_truncation_sentences(speech.entries):
+            print(sentence, file=sys.stderr)
 
 
 class AccessibilityDescribeMarkerCommand(ClientCommand):

@@ -76,6 +76,8 @@ from idb.common.types import (
     TargetType,
     TCPAddress,
     TraceProfile,
+    VoiceOverSpeech,
+    VoiceOverSpokenEntry,
 )
 from idb.grpc.idb_pb2 import AccessibilityInfoRequest
 from idb.utils.testing import AsyncContextManagerMock, AsyncMock, TestCase
@@ -144,6 +146,18 @@ def _strict_json_loads(line: str) -> Any:
         raise AssertionError(f"`{token}` is not a value a strict JSON reader accepts")
 
     return json.loads(line, parse_constant=reject)
+
+
+def _logged(parts: list[str], time: str) -> VoiceOverSpokenEntry:
+    return VoiceOverSpokenEntry(
+        text=", ".join(parts), parts=parts, time=time, truncation_reason=None
+    )
+
+
+def _recorded(text: str, truncation_reason: str | None = None) -> VoiceOverSpokenEntry:
+    return VoiceOverSpokenEntry(
+        text=text, parts=[], time=None, truncation_reason=truncation_reason
+    )
 
 
 class AsyncGeneratorMock(AsyncMock):
@@ -3208,6 +3222,239 @@ class TestParser(TestCase):
         self.client_mock.accessibility_voiceover_focus.assert_called_once_with(
             keys=["AXLabel", "AXFrame"], format=AccessibilityOutputFormat.COMPLETE
         )
+
+    async def test_accessibility_voiceover_speech(self) -> None:
+        cut = "Wi-Fi, On, Button. Double-tap to toggle the setting on or off. S"
+        self.client_mock.accessibility_voiceover_speech = AsyncMock(
+            return_value=VoiceOverSpeech(
+                entries=[
+                    _logged(
+                        ["Settings", "Back button"], "2026-12-09T15:30:38.794+00:00"
+                    ),
+                    _logged(
+                        ["General", "Button"],
+                        "2026-12-09T15:30:37.012+00:00",
+                    ),
+                    _recorded("Wi-Fi"),
+                    _recorded(cut, "before_capture"),
+                    _recorded(cut, "before_capture"),
+                ]
+            )
+        )
+        output = StringIO()
+        stderr = StringIO()
+        with redirect_stdout(output), redirect_stderr(stderr):
+            exit_code = await cli_main(cmd_input=["ui", "voiceover-speech"])
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(len(cut), 64)
+        self.client_mock.accessibility_voiceover_speech.assert_called_once_with(
+            limit=None
+        )
+        self.assertEqual(
+            output.getvalue(),
+            "Settings, Back button\n"
+            "General, Button\n"
+            "Wi-Fi\n"
+            f"{cut} [may be truncated: before capture]\n"
+            f"{cut} [may be truncated: before capture]\n",
+        )
+        self.assertEqual(
+            stderr.getvalue(),
+            "Some text may be truncated: VoiceOver announced it before idb started "
+            "capturing. Make VoiceOver say it again, then read again. Turn VoiceOver "
+            "on with `idb set voiceover enable` to capture from the start.\n",
+        )
+
+    async def test_accessibility_voiceover_speech_limit_json(self) -> None:
+        self.client_mock.accessibility_voiceover_speech = AsyncMock(
+            return_value=VoiceOverSpeech(
+                entries=[
+                    _logged(
+                        ['R\u00e9glages "Wi-Fi"', "\U0001f680"],
+                        "2026-12-09T15:30:38.794+00:00",
+                    ),
+                    _recorded("General"),
+                ]
+            )
+        )
+        output = StringIO()
+        stderr = StringIO()
+        with redirect_stdout(output), redirect_stderr(stderr):
+            exit_code = await cli_main(
+                cmd_input=["ui", "voiceover-speech", "--limit", "2", "--json"]
+            )
+        self.assertEqual(exit_code, 0)
+        self.client_mock.accessibility_voiceover_speech.assert_called_once_with(limit=2)
+        self.assertEqual(
+            output.getvalue(),
+            '[{"text": "R\\u00e9glages \\"Wi-Fi\\", \\ud83d\\ude80", '
+            '"parts": ["R\\u00e9glages \\"Wi-Fi\\"", "\\ud83d\\ude80"], '
+            '"time": "2026-12-09T15:30:38.794+00:00"}, '
+            '{"text": "General", "parts": [], "time": null}]\n',
+        )
+        self.assertEqual(stderr.getvalue(), "")
+
+    async def test_accessibility_voiceover_speech_empty_record(self) -> None:
+        for flags, expected in (([], ""), (["--json"], "[]\n")):
+            with self.subTest(flags=flags):
+                self.client_mock.accessibility_voiceover_speech = AsyncMock(
+                    return_value=VoiceOverSpeech(entries=[])
+                )
+                output = StringIO()
+                stderr = StringIO()
+                with redirect_stdout(output), redirect_stderr(stderr):
+                    exit_code = await cli_main(
+                        cmd_input=["ui", "voiceover-speech", *flags]
+                    )
+                self.assertEqual(exit_code, 0)
+                self.assertEqual(output.getvalue(), expected)
+                self.assertEqual(stderr.getvalue(), "")
+
+    async def test_accessibility_voiceover_speech_mixed_log_and_record_with_note(
+        self,
+    ) -> None:
+        # Each text that may be truncated says why, in place of the old note.
+        cut = "Volume, 50 percent, adjustable, Swipe up or down with one finger"
+        speech = VoiceOverSpeech(
+            entries=[
+                _logged(
+                    ["Export", "Button", "Exports the report as a PDF file"],
+                    "2026-12-09T15:30:38.794+00:00",
+                ),
+                _recorded(cut, "unavailable"),
+                _recorded(cut, "still_arriving"),
+                _recorded("Account settings Heading"),
+                _recorded(cut, "unsupported_format"),
+                _recorded(cut, "not_provided"),
+                _recorded(cut, "before_capture"),
+                _recorded(cut, "7"),
+            ]
+        )
+        sentences = (
+            "Some text may be truncated: VoiceOver announced it before idb started "
+            "capturing. Make VoiceOver say it again, then read again. Turn VoiceOver "
+            "on with `idb set voiceover enable` to capture from the start.\n"
+            "Some text may be truncated: VoiceOver did not provide its full "
+            'announcement, as for its "VoiceOver on" announcement. idb cannot get '
+            "more of this text.\n"
+            "Some text may be truncated: the full announcement did not arrive within "
+            "1 s. Read again.\n"
+            "Some text may be truncated: VoiceOver gave the full announcement in a "
+            "format this idb does not support, as for iOS 27 alerts. Compare the "
+            "text as a prefix, or update idb.\n"
+            "Some text may be truncated: idb could not get VoiceOver's full "
+            "announcements. Read again, and restart idb_companion if this continues.\n"
+            "Some text may be truncated, for a reason this idb does not know (7). "
+            "Update idb.\n"
+        )
+        for flags, expected in (
+            (
+                [],
+                "Export, Button, Exports the report as a PDF file\n"
+                f"{cut} [may be truncated: unavailable]\n"
+                f"{cut} [may be truncated: still arriving]\n"
+                "Account settings Heading\n"
+                f"{cut} [may be truncated: unsupported format]\n"
+                f"{cut} [may be truncated: not provided]\n"
+                f"{cut} [may be truncated: before capture]\n"
+                f"{cut} [may be truncated: 7]\n",
+            ),
+            (
+                ["--json"],
+                '[{"text": "Export, Button, Exports the report as a PDF file", '
+                '"parts": ["Export", "Button", "Exports the report as a PDF file"], '
+                '"time": "2026-12-09T15:30:38.794+00:00"}, '
+                f'{{"text": "{cut}", "parts": [], "time": null, '
+                '"truncation_reason": "unavailable"}, '
+                f'{{"text": "{cut}", "parts": [], "time": null, '
+                '"truncation_reason": "still_arriving"}, '
+                '{"text": "Account settings Heading", "parts": [], "time": null}, '
+                f'{{"text": "{cut}", "parts": [], "time": null, '
+                '"truncation_reason": "unsupported_format"}, '
+                f'{{"text": "{cut}", "parts": [], "time": null, '
+                '"truncation_reason": "not_provided"}, '
+                f'{{"text": "{cut}", "parts": [], "time": null, '
+                '"truncation_reason": "before_capture"}, '
+                f'{{"text": "{cut}", "parts": [], "time": null, '
+                '"truncation_reason": "7"}]\n',
+            ),
+        ):
+            with self.subTest(flags=flags):
+                self.client_mock.accessibility_voiceover_speech = AsyncMock(
+                    return_value=speech
+                )
+                output = StringIO()
+                stderr = StringIO()
+                with redirect_stdout(output), redirect_stderr(stderr):
+                    exit_code = await cli_main(
+                        cmd_input=["ui", "voiceover-speech", "--limit", "8", *flags]
+                    )
+                self.assertEqual(exit_code, 0)
+                self.assertEqual(len(cut), 64)
+                self.client_mock.accessibility_voiceover_speech.assert_called_once_with(
+                    limit=8
+                )
+                self.assertEqual(output.getvalue(), expected)
+                self.assertEqual(stderr.getvalue(), sentences)
+
+    async def test_accessibility_voiceover_speech_failures(self) -> None:
+        for error_code, message in (
+            (
+                "voiceover_off",
+                "VoiceOver is off. Turn it on with: idb set voiceover enable",
+            ),
+            (
+                "voiceover_starting",
+                "VoiceOver is still starting. Try again in a few seconds.",
+            ),
+            (
+                None,
+                "this idb_companion cannot read VoiceOver announcements; "
+                "update idb_companion",
+            ),
+            (None, "the simulator went away"),
+        ):
+            failure: dict[str, object] = {"error": message}
+            if error_code is not None:
+                failure["error_code"] = error_code
+            for flags, stdout in (
+                ([], ""),
+                # As `ui wait --json` reports a failure: an object on stdout,
+                # and the message on stderr.
+                (["--json"], json.dumps(failure) + "\n"),
+            ):
+                with self.subTest(message=message, flags=flags):
+                    self.client_mock.accessibility_voiceover_speech = AsyncMock(
+                        side_effect=IdbException(message, error_code=error_code)
+                    )
+                    output = StringIO()
+                    stderr = StringIO()
+                    with redirect_stdout(output), redirect_stderr(stderr):
+                        exit_code = await cli_main(
+                            cmd_input=["ui", "voiceover-speech", *flags]
+                        )
+                    self.assertEqual(exit_code, 1)
+                    self.assertEqual(output.getvalue(), stdout)
+                    self.assertEqual(stderr.getvalue(), f"{message}\n")
+
+    async def test_accessibility_voiceover_speech_rejects_a_limit_out_of_range(
+        self,
+    ) -> None:
+        for limit in ("0", "-1", "4294967296"):
+            with self.subTest(limit=limit):
+                self.client_mock.accessibility_voiceover_speech = AsyncMock()
+                stderr = StringIO()
+                with redirect_stdout(StringIO()), redirect_stderr(stderr):
+                    exit_code = await cli_main(
+                        cmd_input=["ui", "voiceover-speech", "--limit", limit]
+                    )
+                self.assertEqual(exit_code, 1)
+                self.assertEqual(
+                    stderr.getvalue(),
+                    "--limit must be a whole number from 1 to 4294967295 "
+                    f"(got {limit})\n",
+                )
+                self.client_mock.accessibility_voiceover_speech.assert_not_called()
 
     async def test_accessibility_info_at_point_nested(self) -> None:
         self.client_mock.accessibility_info = AsyncMock()

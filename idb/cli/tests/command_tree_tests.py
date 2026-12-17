@@ -135,6 +135,7 @@ BUILT_IN_GROUP_CHILDREN: dict[str, tuple[str, ...]] = {
         "describe-all",
         "describe-point",
         "voiceover-focus",
+        "voiceover-speech",
         "describe",
         "wait",
         "quiet",
@@ -159,8 +160,8 @@ BUILT_IN_GROUP_CHILDREN: dict[str, tuple[str, ...]] = {
     "xctrace": ("record",),
 }
 
-BUILT_IN_TERMINAL_COUNT = 104
-BUILT_IN_NODE_COUNT = 123
+BUILT_IN_TERMINAL_COUNT = 105
+BUILT_IN_NODE_COUNT = 124
 
 BUILT_IN_ALIAS_PATHS: tuple[tuple[str, ...], ...] = (
     ("file", "mv"),

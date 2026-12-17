@@ -116,13 +116,30 @@ class RetryVerdict:
     reason: str
 
 
+@dataclass(frozen=True)
+class FailureDetails:
+    """What the companion attached to a failed call: its retry verdict, and
+    the idb-wide code of the failure when it has one (`voiceover_off` or
+    `voiceover_starting`; a newer companion may send others)."""
+
+    retry: RetryVerdict | None
+    error_code: str | None
+
+
 class IdbException(Exception):
     """`retry` is None when the companion gave no verdict, which means
-    unknown, never safe."""
+    unknown, never safe. `error_code` is the failure's idb-wide code, or None
+    when it has none."""
 
-    def __init__(self, *args: object, retry: RetryVerdict | None = None) -> None:
+    def __init__(
+        self,
+        *args: object,
+        retry: RetryVerdict | None = None,
+        error_code: str | None = None,
+    ) -> None:
         super().__init__(*args)
         self.retry = retry
+        self.error_code = error_code
 
 
 class IdbConnectionException(Exception):
@@ -547,6 +564,43 @@ class FileListing:
 @dataclass(frozen=True)
 class AccessibilityInfo:
     json: str
+
+
+# Why the text of an entry may be truncated, in a fixed order. The values are stable.
+VOICEOVER_TRUNCATION_REASONS: tuple[str, ...] = (
+    "before_capture",
+    "not_provided",
+    "still_arriving",
+    "unsupported_format",
+    "unavailable",
+)
+
+
+@dataclass(frozen=True)
+class VoiceOverSpokenEntry:
+    """One thing VoiceOver announced.
+
+    `text` is VoiceOver's full announcement, its `parts` joined with ", ", and
+    `time` is when VoiceOver logged it, as UTC ISO 8601 with milliseconds.
+    When the companion did not capture the full announcement, `text` comes
+    from VoiceOver's short speech history, which keeps at most 64 UTF-16 code
+    units of each entry, with no parts and no time. `truncation_reason` is one
+    of `VOICEOVER_TRUNCATION_REASONS` when that text may be truncated, and None
+    when the text is whole. A newer companion's reason that this client does
+    not know is its number.
+    """
+
+    text: str
+    parts: list[str]
+    time: str | None
+    truncation_reason: str | None
+
+
+@dataclass(frozen=True)
+class VoiceOverSpeech:
+    """What VoiceOver spoke, newest first."""
+
+    entries: list[VoiceOverSpokenEntry]
 
 
 class AccessibilitySearchableKey(Enum):
@@ -1512,6 +1566,12 @@ class Client(ABC):
     ) -> AccessibilityInfo:
         """The element VoiceOver's cursor is on; its JSON is null when there is none."""
         raise NotImplementedError("Reading the VoiceOver cursor is not implemented")
+
+    async def accessibility_voiceover_speech(
+        self, limit: int | None = None
+    ) -> VoiceOverSpeech:
+        """What VoiceOver spoke, newest first: at most `limit` entries, the latest one when unset."""
+        raise NotImplementedError("Reading what VoiceOver spoke is not implemented")
 
     @abstractmethod
     async def accessibility_wait(

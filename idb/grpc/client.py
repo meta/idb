@@ -11,6 +11,7 @@ import functools
 import inspect
 import json
 import logging
+import math
 import os
 import shutil
 import sys
@@ -24,6 +25,7 @@ from collections.abc import (
     Callable,
     Iterable,
 )
+from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -78,6 +80,7 @@ from idb.common.types import (
     DeliveredNotification,
     DeviceOrientation,
     DomainSocketAddress,
+    FailureDetails,
     FileContainer,
     FileContainerType,
     FileEntryInfo,
@@ -108,13 +111,15 @@ from idb.common.types import (
     QuiescenceTargetExited,
     QuiescenceTouchesCompleted,
     RecordedAudio,
-    RetryVerdict,
     Screenshot,
     ScreenshotOptions,
     TargetDescription,
     TCPAddress,
     TestRunInfo,
     VideoFormat,
+    VOICEOVER_TRUNCATION_REASONS,
+    VoiceOverSpeech,
+    VoiceOverSpokenEntry,
 )
 from idb.grpc.accessibility import accessibility_info_to_grpc
 from idb.grpc.crash import (
@@ -132,6 +137,7 @@ from idb.grpc.idb_pb2 import (
     AccessibilityQuiescenceRequest,
     AccessibilityQuiescenceResponse,
     AccessibilityVoiceOverFocusRequest,
+    AccessibilityVoiceOverSpeechRequest,
     AddMediaRequest,
     ANY as AnySetting,
     ApproveRequest,
@@ -213,7 +219,7 @@ from idb.grpc.profile import (
     start_request,
 )
 from idb.grpc.screenshot import screenshot_from_grpc, screenshot_to_grpc
-from idb.grpc.status_details import RetryVerdictCodec
+from idb.grpc.status_details import FailureDetailsCodec
 from idb.grpc.stream import (
     cancel_wrapper,
     drain_to_stream,
@@ -313,9 +319,44 @@ def _quiescence_event_from_grpc(
     )
 
 
+def _voiceover_truncation_reason(value: int) -> str | None:
+    """The name of a truncation reason, None for a whole text, or the number of
+    a reason newer than this client."""
+    if value == 0:
+        return None
+    if 1 <= value <= len(VOICEOVER_TRUNCATION_REASONS):
+        return VOICEOVER_TRUNCATION_REASONS[value - 1]
+    return str(value)
+
+
+# The seconds since 1970 that ISO 8601 with a four-digit year can show.
+_VOICEOVER_TIME_SECONDS = range(-62_135_596_800, 253_402_300_800)
+
+
+def _voiceover_time(timestamp: float) -> str | None:
+    """When VoiceOver logged an entry, as UTC ISO 8601 with milliseconds, or
+    None for a text from the speech history (0) or a timestamp that cannot be
+    a time. The Rust client formats it the same way."""
+    if timestamp == 0 or not math.isfinite(timestamp):
+        return None
+    # Checked before scaling: a huge finite timestamp would scale to inf.
+    if not _VOICEOVER_TIME_SECONDS.start <= timestamp < _VOICEOVER_TIME_SECONDS.stop:
+        return None
+    milliseconds = math.floor(timestamp * 1_000_000 + 0.5) // 1000
+    seconds, millisecond = divmod(milliseconds, 1000)
+    if seconds not in _VOICEOVER_TIME_SECONDS:
+        return None
+    day = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    return f"{day:%Y-%m-%dT%H:%M:%S}.{millisecond:03d}+00:00"
+
+
 def _idb_exception(error: GRPCError) -> IdbException:
-    retry = error.details if isinstance(error.details, RetryVerdict) else None
-    return IdbException(error.message, retry=retry)  # noqa B306
+    details = error.details if isinstance(error.details, FailureDetails) else None
+    return IdbException(  # noqa B306
+        error.message,
+        retry=details.retry if details else None,
+        error_code=details.error_code if details else None,
+    )
 
 
 _POSTURE_CONFIRMATIONS: dict[int, PostureConfirmation] = {
@@ -457,13 +498,13 @@ class Client(ClientBase):
                 port=address.port,
                 loop=asyncio.get_running_loop(),
                 ssl=ssl_context,
-                status_details_codec=RetryVerdictCodec(),
+                status_details_codec=FailureDetailsCodec(),
             )
             if isinstance(address, TCPAddress)
             else Channel(
                 path=address.path,
                 loop=asyncio.get_running_loop(),
-                status_details_codec=RetryVerdictCodec(),
+                status_details_codec=FailureDetailsCodec(),
             )
         ) as channel:
             stub = CompanionServiceStub(channel=channel)
@@ -766,6 +807,35 @@ class Client(ClientBase):
                 "this idb_companion cannot read the VoiceOver cursor; update idb_companion"
             ) from e
         return AccessibilityInfo(json=response.json)
+
+    @log_and_handle_exceptions("accessibility_voiceover_speech")
+    async def accessibility_voiceover_speech(
+        self, limit: int | None = None
+    ) -> VoiceOverSpeech:
+        try:
+            response = await self.stub.accessibility_voiceover_speech(
+                AccessibilityVoiceOverSpeechRequest(limit=1 if limit is None else limit)
+            )
+        except GRPCError as e:
+            if e.status != Status.UNIMPLEMENTED:
+                raise
+            raise IdbException(
+                "this idb_companion cannot read VoiceOver announcements; "
+                "update idb_companion"
+            ) from e
+        return VoiceOverSpeech(
+            entries=[
+                VoiceOverSpokenEntry(
+                    text=entry.text,
+                    parts=list(entry.parts),
+                    time=_voiceover_time(entry.timestamp),
+                    truncation_reason=_voiceover_truncation_reason(
+                        entry.truncation_reason
+                    ),
+                )
+                for entry in response.entries
+            ]
+        )
 
     @log_and_handle_exceptions("accessibility_wait")
     async def accessibility_wait(
