@@ -447,6 +447,23 @@ struct IDBTransientTests {
       ])
   }
 
+  @Test(arguments: [
+    (AXBridgeError.voiceOverOff, "voiceover_off", "VoiceOver is off. Turn it on with: idb set voiceover enable"),
+    (.voiceOverNotAnswering("VoiceOver is on, but its process is not running yet"), "voiceover_starting", "VoiceOver is still starting. Try again in a few seconds."),
+  ])
+  func errorMappingCarriesTheErrorCodeOfAFailureThatHasOne(_ thrown: AXBridgeError, _ errorCode: String, _ message: String) throws {
+    let mapped = ErrorMapping.rpcError(from: thrown)
+    #expect(mapped.code == .internalError)
+    #expect(mapped.message == message)
+    let status = try #require(try mapped.unpackGoogleRPCStatus())
+    #expect(
+      status.details == [
+        .errorInfo(
+          reason: "UI_AUTOMATION_FAILURE", domain: "idb",
+          metadata: ["retry": "safe", "retry_reason": "nothing_written", "error_code": errorCode])
+      ])
+  }
+
   @Test
   func errorMappingLeavesOtherFailuresWithoutARetryVerdict() throws {
     let mapped = ErrorMapping.rpcError(from: NSError(domain: "com.example", code: 7))

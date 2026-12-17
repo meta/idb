@@ -6,6 +6,7 @@
  */
 
 import FBControlCore
+import FBSimulatorAX
 import FBSimulatorControl
 import FBSimulatorServices
 import Foundation
@@ -30,7 +31,9 @@ struct SettingMethodHandler {
       case .any:
         let domain = stringSetting.domain.isEmpty ? nil : stringSetting.domain
         let type = stringSetting.valueType.isEmpty ? nil : stringSetting.valueType
-        try await target.simulator().preferences.apply(SimulatorSettingResolution(name: stringSetting.name, value: stringSetting.value, type: type, domain: domain))
+        let resolution = try SimulatorSettingResolution(name: stringSetting.name, value: stringSetting.value, type: type, domain: domain)
+        let simulator = try target.simulator()
+        try await Self.apply(resolution, to: simulator)
 
       case .UNRECOGNIZED:
         throw RPCError(code: .invalidArgument, message: "Unknown setting case")
@@ -40,6 +43,37 @@ struct SettingMethodHandler {
     }
 
     return .init()
+  }
+
+  /// Applies `resolution`. Turning VoiceOver on first starts reading VoiceOver's full output in the background, so
+  /// that `ui voiceover-speech` has the full text of what VoiceOver speaks from the start; turning it off stops that.
+  static func apply(_ resolution: SimulatorSettingResolution, to simulator: Simulator) async throws {
+    guard let voiceOverEnabled = voiceOverChange(resolution) else {
+      try await simulator.preferences.apply(resolution)
+      return
+    }
+    // A failed enable stops only a stream started for a VoiceOver that was off; one reading for VoiceOver already on
+    // stays, as VoiceOver does.
+    let startedForThisChange = voiceOverEnabled && simulator.startReadingVoiceOverSpeech()
+    do {
+      try await simulator.preferences.apply(resolution)
+    } catch {
+      if startedForThisChange {
+        simulator.stopReadingVoiceOverSpeech()
+      }
+      throw error
+    }
+    if !voiceOverEnabled {
+      simulator.stopReadingVoiceOverSpeech()
+    }
+  }
+
+  /// Whether `resolution` turns VoiceOver on or off, or nil when it is another setting.
+  static func voiceOverChange(_ resolution: SimulatorSettingResolution) -> Bool? {
+    guard case let .setting(.voiceOver(enabled)) = resolution else {
+      return nil
+    }
+    return enabled
   }
 }
 

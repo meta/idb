@@ -144,6 +144,14 @@ struct CompanionAccessibility: @unchecked Sendable {
     return response
   }
 
+  /// Read by the companion's own in-simulator reader, the only backend that can ask VoiceOver.
+  func accessibilityVoiceOverSpeech(limit: Int) async throws -> VoiceOverSpeech {
+    guard let simulator = target as? Simulator else {
+      throw IDBCommandError.simulatorOnlyOperation(operation: "read what VoiceOver spoke", targetDescription: String(describing: target))
+    }
+    return try await simulator.voiceOverSpeech(limit: limit)
+  }
+
   /// The frame (in screen points) of the frontmost-app accessibility element whose
   /// label contains `label` -- the same lookup as `accessibilityTap`.
   func replAccessibilityFrame(label: String) async throws -> CGRect {
@@ -155,4 +163,6 @@ struct CompanionAccessibility: @unchecked Sendable {
   }
 }
 
-extension CompanionAccessibility: AccessibilityDescribing, AccessibilityActing, AccessibilityQuiescenceStreaming, AccessibilityVoiceOverFocusReading {}
+extension CompanionAccessibility: AccessibilityDescribing, AccessibilityActing, AccessibilityQuiescenceStreaming, AccessibilityVoiceOverFocusReading,
+  AccessibilityVoiceOverSpeechReading
+{}

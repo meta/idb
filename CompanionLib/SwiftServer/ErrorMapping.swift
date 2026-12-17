@@ -21,14 +21,27 @@ import GRPCProtobuf
 /// upload that could not be written to its extractor is `aborted` instead: the transfer ended.
 ///
 /// A UI automation failure also carries whether it is safe to retry, as an `ErrorInfo` in the
-/// status details. Its code and message stay as they were, so clients that match on either are
-/// unaffected.
+/// status details, and, when the failure has one, the idb-wide `error_code` that clients can branch
+/// on. Its code and message stay as they were, so clients that match on either are unaffected.
 enum ErrorMapping {
 
   static let retryDomain = "idb"
   static let retryErrorInfoReason = "UI_AUTOMATION_FAILURE"
   static let retryVerdictKey = "retry"
   static let retryReasonKey = "retry_reason"
+  static let errorCodeKey = "error_code"
+
+  /// The idb-wide code of a failure, or nil: most failures have none. The values are stable.
+  static func errorCode(for error: any Error) -> String? {
+    switch error as? AXBridgeError {
+    case .voiceOverOff:
+      return "voiceover_off"
+    case .voiceOverNotAnswering:
+      return "voiceover_starting"
+    default:
+      return nil
+    }
+  }
 
   static func rpcError(from error: any Error) -> RPCError {
     if let rpcError = error as? RPCError {
@@ -48,10 +61,10 @@ enum ErrorMapping {
     guard let retry = UIAutomationRetry(for: error) else {
       return RPCError(code: .internalError, message: message)
     }
-    let info = ErrorDetails.errorInfo(
-      reason: retryErrorInfoReason,
-      domain: retryDomain,
-      metadata: [retryVerdictKey: retry.verdict.rawValue, retryReasonKey: retry.reason.rawValue])
+    var metadata = [retryVerdictKey: retry.verdict.rawValue, retryReasonKey: retry.reason.rawValue]
+    // Every failure with a code is a UI automation failure, so the code goes in the same `ErrorInfo`.
+    metadata[errorCodeKey] = errorCode(for: error)
+    let info = ErrorDetails.errorInfo(reason: retryErrorInfoReason, domain: retryDomain, metadata: metadata)
     return RPCError(GoogleRPCStatus(code: .internalError, message: message, details: info))
   }
 

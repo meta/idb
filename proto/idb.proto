@@ -35,6 +35,10 @@ service CompanionService {
   // UNIMPLEMENTED.
   rpc accessibility_voiceover_focus(AccessibilityVoiceOverFocusRequest)
       returns (AccessibilityInfoResponse) {}
+  // What VoiceOver announced, with its full announcement when the companion
+  // captured it. A companion without it answers UNIMPLEMENTED.
+  rpc accessibility_voiceover_speech(AccessibilityVoiceOverSpeechRequest)
+      returns (AccessibilityVoiceOverSpeechResponse) {}
   rpc focus(FocusRequest) returns (FocusResponse) {}
   rpc get_orientation(GetOrientationRequest) returns (GetOrientationResponse) {}
   rpc set_orientation(SetOrientationRequest) returns (SetOrientationResponse) {}
@@ -616,6 +620,56 @@ message AccessibilityVoiceOverFocusRequest {
   AccessibilityInfoRequest.Format format = 1;
   // As AccessibilityInfoRequest.keys.
   repeated string keys = 2;
+}
+
+// Reports what VoiceOver announced, newest first: element descriptions in
+// VoiceOver's own wording, with role, state, value and hint; announcements an
+// app posts; and VoiceOver's own output. Each entry has VoiceOver's full
+// announcement when the companion captured it. Otherwise it has the text from
+// VoiceOver's short speech history, which keeps at most 64 UTF-16 code units
+// of each entry, and a truncation_reason when the text is that long.
+//
+// A failure is reported as accessibility_voiceover_focus reports it. VoiceOver
+// being off or still starting carries the idb-wide "error_code"
+// "voiceover_off" or "voiceover_starting" in the status details' idb
+// ErrorInfo.
+message AccessibilityVoiceOverSpeechRequest {
+  // At most this many entries, newest first. 0 means 1: the latest.
+  uint32 limit = 1;
+}
+
+message AccessibilityVoiceOverSpeechResponse {
+  message Entry {
+    // Why the text may be truncated. A fixed list: a client that gets a value
+    // it does not know shows its number.
+    enum TruncationReason {
+      // The text is whole.
+      TRUNCATION_REASON_UNSPECIFIED = 0;
+      // VoiceOver announced it before the companion started capturing.
+      BEFORE_CAPTURE = 1;
+      // VoiceOver did not provide its full announcement, as for "VoiceOver on".
+      NOT_PROVIDED = 2;
+      // The full announcement did not arrive within the companion's 1 s wait.
+      STILL_ARRIVING = 3;
+      // VoiceOver gave the full announcement in a format the companion does
+      // not support.
+      UNSUPPORTED_FORMAT = 4;
+      // The companion could not get VoiceOver's full announcements.
+      UNAVAILABLE = 5;
+    }
+    // The full announcement, VoiceOver's parts joined with ", " as its Caption
+    // Panel shows them; or the text from VoiceOver's speech history.
+    string text = 1;
+    // The parts VoiceOver composed, in order; empty for a text from the
+    // speech history.
+    repeated string parts = 2;
+    // When VoiceOver logged it, in seconds since 1970; 0 for a text from the
+    // speech history.
+    double timestamp = 3;
+    TruncationReason truncation_reason = 4;
+  }
+  // Newest first. Empty when VoiceOver has spoken nothing since it started.
+  repeated Entry entries = 1;
 }
 
 message AccessibilityActionRequest {
