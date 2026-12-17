@@ -37,6 +37,7 @@ private enum GuestFrame<Success: Codable & Equatable & Sendable> {
     case let .write(answer): success = answer
     case let .setting(answer): success = answer
     case let .displays(answer): success = answer
+    case let .speech(answer): success = answer
     case let .settingSnapshot(answer): success = answer
     case let .quiescence(answer): success = answer
     }
@@ -318,6 +319,17 @@ final class AccessibilityWireContractTests: XCTestCase {
       BridgeAXDisplayInventory(
         displayScopedInteractions: true, displayScopedTrees: true, displayScopedQuiescence: true,
         displays: [.init(uniqueID: "outer", displayID: 42), .init(uniqueID: "continuous-inner", displayID: 71)]))
+  }
+
+  func testVoiceOversSpokenRecordDecodes() throws {
+    runtime.voiceOverSpeechOutcome = .recorded([
+      FBAXSpokenEntry(text: "Delete dimmed Button"),
+      FBAXSpokenEntry(text: "VoiceOver on"),
+    ])
+
+    XCTAssertEqual(
+      try success(answer(.voiceOverSpeech, as: BridgeAXSpeechResponse.self)),
+      BridgeAXSpeechResponse(entries: [.init(text: "Delete dimmed Button"), .init(text: "VoiceOver on")]))
   }
 
   // MARK: - Failures

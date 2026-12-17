@@ -7,6 +7,8 @@
 
 #import <Foundation/Foundation.h>
 
+@class FBAXSpeechOutcome;
+
 NS_ASSUME_NONNULL_BEGIN
 
 /** Runs synchronously off the main queue, rethrowing any exception on the calling thread. */
@@ -100,18 +102,40 @@ typedef NS_ENUM(NSInteger, FBAXEntitlementPresence) {
  */
 FBAXEntitlementPresence FBAXMainExecutableEntitlement(NSString *key);
 
-/**
- * Why VoiceOver naming no cursor element cannot be taken as its cursor being on nothing, or nil when it can.
- *
- * `-[AXVoiceOverServer currentFocusedElement]` answers nil in three cases that look alike: its cursor is on
- * nothing, the client lacks `com.apple.accessibility.api`, or VoiceOver's process (`vot`) is not serving yet.
- * Only the first is an answer.
- */
-NSString *_Nullable FBAXVoiceOverNoCursorFailure(FBAXEntitlementPresence entitlement, FBAXProcessPresence voiceOver);
+/** What asking VoiceOver's server (`AXVoiceOverServer`) came to. */
+typedef NS_ENUM(NSInteger, FBAXVoiceOverAnswerStatus) {
+  /** VoiceOver is off. */
+  FBAXVoiceOverAnswerStatusOff,
+  /** VoiceOver did not answer, as while it starts; `failure` says how. */
+  FBAXVoiceOverAnswerStatusNotAnswering,
+  /** The question could not be asked or the answer cannot be trusted; `failure` says why. */
+  FBAXVoiceOverAnswerStatusFailed,
+  /** VoiceOver answered with `value`, which is nil when it has nothing to answer with. */
+  FBAXVoiceOverAnswerStatusAnswered,
+};
 
-/** How long a VoiceOver cursor read waits for VoiceOver to answer. */
+/** What VoiceOver's server answered, for the cursor read and the speech read alike. */
+@interface FBAXVoiceOverAnswer : NSObject
+
+@property (nonatomic, readonly, assign) FBAXVoiceOverAnswerStatus status;
+@property (nullable, nonatomic, readonly, strong) id value;
+@property (nullable, nonatomic, readonly, copy) NSString *failure;
+
+- (instancetype)initWithStatus:(FBAXVoiceOverAnswerStatus)status value:(nullable id)value failure:(nullable NSString *)failure NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+
+@end
+
+/**
+ * What a nil answer from VoiceOver's server means. The server answers nil in three cases that look alike: it has
+ * nothing to answer with, the client lacks `com.apple.accessibility.api`, or VoiceOver's process (`vot`) is not
+ * serving yet. Only the first is an answer; a `vot` not running yet is VoiceOver still starting.
+ */
+FBAXVoiceOverAnswer *FBAXVoiceOverNilAnswer(FBAXEntitlementPresence entitlement, FBAXProcessPresence voiceOver);
+
+/** How long a read of VoiceOver's server waits for VoiceOver to answer. */
 typedef struct {
-  /** A nil answer that took at least this long is VoiceOver not replying, not its cursor being on nothing. */
+  /** A nil answer that took at least this long is VoiceOver not replying, not VoiceOver answering nil. */
   double noReplySeconds;
   /** How long to keep asking a VoiceOver that does not reply. */
   double waitSeconds;
@@ -127,21 +151,28 @@ typedef struct {
  */
 extern const FBAXVoiceOverReplyWait FBAXVoiceOverReplyDefaultWait;
 
-/** What a VoiceOver cursor read got back. */
-@interface FBAXVoiceOverCursorReply : NSObject
+/** What a read of VoiceOver's server got back. */
+@interface FBAXVoiceOverServerReply : NSObject
 
-/** The element VoiceOver named, or nil. */
-@property (nullable, nonatomic, readonly, strong) id element;
+/** What VoiceOver answered, or nil. */
+@property (nullable, nonatomic, readonly, strong) id answer;
 
-/** Whether VoiceOver replied: a nil `element` it replied with is its cursor naming nothing. */
+/** Whether VoiceOver replied: a nil `answer` it replied with is VoiceOver answering nil. */
 @property (nonatomic, readonly, assign) BOOL answered;
 
-- (instancetype)initWithElement:(nullable id)element answered:(BOOL)answered NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithAnswer:(nullable id)answer answered:(BOOL)answered NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
 @end
 
-/** Asks `read` for VoiceOver's cursor element until VoiceOver replies or `wait.waitSeconds` passes. */
-FBAXVoiceOverCursorReply *FBAXReadVoiceOverCursor(id _Nullable (^read)(void), FBAXVoiceOverReplyWait wait);
+/** Asks `read` until VoiceOver replies or `wait.waitSeconds` passes. */
+FBAXVoiceOverServerReply *FBAXReadVoiceOverServer(id _Nullable (^read)(void), FBAXVoiceOverReplyWait wait);
+
+/**
+ * The entries of VoiceOver's spoken record, as `-[AXVoiceOverServer lastSpokenContents]` answers it, or a failure
+ * naming what in the answer is not a record. An output VoiceOver recorded without text played only a sound
+ * and is left out.
+ */
+FBAXSpeechOutcome *FBAXSpeechOutcomeFromRecord(id _Nullable record);
 
 NS_ASSUME_NONNULL_END

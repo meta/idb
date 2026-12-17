@@ -200,6 +200,11 @@ public protocol UIAutomation: Sendable {
   /// VoiceOver is on and its cursor is on nothing; VoiceOver being off throws.
   func voiceOverFocus(options: AccessibilityRequestOptions) async throws -> AccessibilityElementsResponse?
 
+  /// VoiceOver's record of what it spoke, newest first, as VoiceOver keeps it: each text cut to
+  /// `VoiceOverSpokenEntry.recordedTextLimit` UTF-16 code units, with no time, and started again whenever VoiceOver
+  /// restarts. Empty when VoiceOver has spoken nothing since it started; VoiceOver being off throws.
+  func voiceOverSpeech() async throws -> [VoiceOverSpokenEntry]
+
   /// Taps the element named by `query`. `.point` taps the coordinate; `.marker` taps the element's
   /// centre. `options.assertion` checks the element's value for its key before tapping.
   /// `options.duration` asks for a long-press; a backend whose press is instantaneous rejects it rather
@@ -279,6 +284,11 @@ public extension UIAutomation {
   /// Only the AXBridge backends ask VoiceOver for its cursor.
   func voiceOverFocus(options: AccessibilityRequestOptions) async throws -> AccessibilityElementsResponse? {
     throw UIAutomationError.operationUnsupported(backend: .accessibility, operation: "Reading the VoiceOver cursor")
+  }
+
+  /// Only the AXBridge backends ask VoiceOver what it spoke.
+  func voiceOverSpeech() async throws -> [VoiceOverSpokenEntry] {
+    throw UIAutomationError.operationUnsupported(backend: .accessibility, operation: "Reading what VoiceOver spoke")
   }
 
   /// Taps the element named by `query` with no hold duration and no value assertion.

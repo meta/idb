@@ -116,6 +116,10 @@ typedef NS_ENUM(NSUInteger, FBAXHitTestStatus) {
   FBAXHitTestStatusApplicationNotResponding,
   /** The hit-test went wrong; `failureReason` says how. */
   FBAXHitTestStatusFailed,
+  /** The VoiceOver cursor read found VoiceOver off. */
+  FBAXHitTestStatusVoiceOverOff,
+  /** The VoiceOver cursor read found VoiceOver on but not answering, as while it starts; `failureReason` says how. */
+  FBAXHitTestStatusVoiceOverNotAnswering,
 };
 
 /**
@@ -131,7 +135,7 @@ typedef NS_ENUM(NSUInteger, FBAXHitTestStatus) {
 @property (nullable, nonatomic, readonly) id element;
 /** The process owning `element`, always positive when `Hit`. */
 @property (nonatomic, readonly) pid_t owningProcessIdentifier;
-/** A diagnostic for the caller. Non-nil iff `Failed`. */
+/** A diagnostic for the caller. Non-nil iff `Failed` or `VoiceOverNotAnswering`. */
 @property (nullable, nonatomic, readonly, copy) NSString *failureReason;
 /** The AXError the runtime failed with, when `Failed` came from one. */
 @property (nullable, nonatomic, readonly) NSNumber *axError;
@@ -142,6 +146,8 @@ typedef NS_ENUM(NSUInteger, FBAXHitTestStatus) {
 + (instancetype)applicationNotResponding;
 + (instancetype)failed:(NSString *)failureReason;
 + (instancetype)failedWithAXError:(int32_t)axError;
++ (instancetype)voiceOverOff;
++ (instancetype)voiceOverNotAnswering:(NSString *)failureReason;
 
 /**
  * Classifies the AXError from `AXUIElementCopyElementAtPosition`, given whether it also produced an
@@ -383,6 +389,39 @@ typedef NS_ENUM(NSUInteger, FBAXDisplayInventoryStatus) {
 + (instancetype)new NS_UNAVAILABLE;
 @end
 
+#pragma mark - VoiceOver speech
+
+/** One thing VoiceOver spoke, as VoiceOver recorded it. */
+@interface FBAXSpokenEntry : NSObject
+/** The text VoiceOver recorded. VoiceOver cuts what it records to 64 UTF-16 code units. */
+@property (nonatomic, readonly, copy) NSString *text;
+- (instancetype)initWithText:(NSString *)text NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+@end
+
+typedef NS_ENUM(NSUInteger, FBAXSpeechStatus) {
+  FBAXSpeechStatusRecorded,
+  FBAXSpeechStatusFailed,
+  /** The stored VoiceOver preference is off. */
+  FBAXSpeechStatusVoiceOverOff,
+  /** VoiceOver is on and did not answer in time, as while it starts. */
+  FBAXSpeechStatusVoiceOverNotAnswering,
+};
+
+@interface FBAXSpeechOutcome : NSObject
+@property (nonatomic, readonly) FBAXSpeechStatus status;
+/** Newest first, meaningful only when recorded. Empty when VoiceOver has spoken nothing since it started. */
+@property (nonatomic, readonly, copy) NSArray<FBAXSpokenEntry *> *entries;
+@property (nullable, nonatomic, readonly, copy) NSString *failureReason;
++ (instancetype)recorded:(NSArray<FBAXSpokenEntry *> *)entries;
++ (instancetype)failed:(NSString *)failureReason;
++ (instancetype)voiceOverOff;
++ (instancetype)voiceOverNotAnswering:(NSString *)failureReason;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+@end
+
 #pragma mark - Quiescence
 
 /** A condition an application can be asked to report once it holds. */
@@ -548,6 +587,13 @@ typedef void (^FBAXQuiescenceHandler)(FBAXQuiescenceReport report, pid_t pid);
  * being off among them.
  */
 - (FBAXHitTestOutcome *)voiceOverFocusedElement;
+
+/**
+ * VoiceOver's record of what it spoke, newest first, asked of VoiceOver itself. `Recorded` carries the entries as
+ * VoiceOver keeps them; `Failed` says why VoiceOver could not be asked, or why its answer could not be read,
+ * VoiceOver being off among them.
+ */
+- (FBAXSpeechOutcome *)voiceOverSpeech;
 
 /**
  * Performs a semantic action on an element handle, in one round trip. Whether the element advertises the

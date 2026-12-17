@@ -63,6 +63,7 @@ struct AccessibilityParametersTests {
       (.displays, #"{"verb":"displays"}"#),
       (.voiceOverFocus(attributes: nil), #"{"verb":"voiceover-focus"}"#),
       (.voiceOverFocus(attributes: ["XC_kAXXCAttributeLabel"]), #"{"attributes":["XC_kAXXCAttributeLabel"],"verb":"voiceover-focus"}"#),
+      (.voiceOverSpeech, #"{"verb":"voiceover-speech"}"#),
     ]
   }
 

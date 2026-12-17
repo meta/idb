@@ -366,6 +366,15 @@ static id FBAXCopyAttributeContainers(id value)
   }
 }
 
+- (FBAXSpeechOutcome *)voiceOverSpeech
+{
+  @try {
+    return [_runtime voiceOverSpeech];
+  } @catch (NSException *exception) {
+    return [FBAXSpeechOutcome failed:[NSString stringWithFormat:@"the reader raised while answering: %@", exception.reason ?: exception.name]];
+  }
+}
+
 - (FBAXDeviceSettingMonitorOutcome *)monitorDeviceSettings:(NSArray<NSNumber *> *)settings handler:(void (^)(void))handler
 {
   @try {

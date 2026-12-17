@@ -911,7 +911,7 @@ private final class AccessibilityRequest {
       return unsafe FBAXFrontmostOutcome.applicationUnavailable(String(format: "no accessibility server responded to the system-wide hit-test at (%.1f, %.1f)", anchor.x, anchor.y))
     case FBAXHitTestStatus.applicationNotResponding:
       return unsafe FBAXFrontmostOutcome.applicationNotResponding(String(format: "the application at (%.1f, %.1f) did not respond to the system-wide hit-test before it timed out", anchor.x, anchor.y))
-    case FBAXHitTestStatus.failed:
+    case FBAXHitTestStatus.failed, FBAXHitTestStatus.voiceOverOff, FBAXHitTestStatus.voiceOverNotAnswering:
       fallthrough
     @unknown default:
       return FBAXFrontmostOutcome.unresolved(outcome.failureReason ?? "the system-wide hit-test failed")
@@ -1119,7 +1119,7 @@ private final class AccessibilityRequest {
         ))
     case FBAXHitTestStatus.empty:
       return .success(.empty)
-    case FBAXHitTestStatus.failed:
+    case FBAXHitTestStatus.failed, FBAXHitTestStatus.voiceOverOff, FBAXHitTestStatus.voiceOverNotAnswering:
       fallthrough
     @unknown default:
       return .failure(FBAXBridgeRuntimeFailureResponse(message: outcome.failureReason ?? "the hit-test failed", axError: outcome.axError, pid: pid))
@@ -1143,6 +1143,10 @@ private final class AccessibilityRequest {
       break
     case FBAXHitTestStatus.empty:
       return .success(.empty)
+    case FBAXHitTestStatus.voiceOverOff:
+      return .failure(BridgeAXFailure(message: "VoiceOver is off", kind: .voiceOverOff))
+    case FBAXHitTestStatus.voiceOverNotAnswering:
+      return .failure(BridgeAXFailure(message: outcome.failureReason ?? "VoiceOver did not answer", kind: .voiceOverNotAnswering))
     case FBAXHitTestStatus.applicationUnavailable, FBAXHitTestStatus.applicationNotResponding, FBAXHitTestStatus.failed:
       fallthrough
     @unknown default:
@@ -1153,6 +1157,24 @@ private final class AccessibilityRequest {
     }
     return try FBAXBridgeReadHit(
       client: client, element: element, pid: outcome.owningProcessIdentifier, attributes: attributes, displayID: nil, subject: "VoiceOver cursor element")
+  }
+
+  // Answers `voiceover-speech`: VoiceOver's record of what it spoke, newest first, as VoiceOver keeps it.
+  fileprivate func FBAXBridgeVoiceOverSpeech(client: FBAXClient) -> BridgeAXOutcome<BridgeAXSpeechResponse> {
+    FBAXBridgeCountRoundTrip()
+    let outcome = client.voiceOverSpeech()
+    switch outcome.status {
+    case .recorded:
+      return .success(BridgeAXSpeechResponse(entries: outcome.entries.map { BridgeAXSpeechResponse.Entry(text: $0.text) }))
+    case .voiceOverOff:
+      return .failure(BridgeAXFailure(message: outcome.failureReason ?? "VoiceOver is off", kind: .voiceOverOff))
+    case .voiceOverNotAnswering:
+      return .failure(BridgeAXFailure(message: outcome.failureReason ?? "VoiceOver did not answer", kind: .voiceOverNotAnswering))
+    case .failed:
+      fallthrough
+    @unknown default:
+      return .failure(FBAXBridgeRuntimeFailureResponse(message: outcome.failureReason ?? "could not read what VoiceOver spoke", axError: nil, pid: nil))
+    }
   }
 
   // Reads one element's own attributes, for an answer that names a single element.
@@ -1254,7 +1276,7 @@ private final class AccessibilityRequest {
       return FBAXWriteOutcome.applicationUnavailable()
     case FBAXHitTestStatus.applicationNotResponding:
       return FBAXWriteOutcome.applicationNotResponding()
-    case FBAXHitTestStatus.failed:
+    case FBAXHitTestStatus.failed, FBAXHitTestStatus.voiceOverOff, FBAXHitTestStatus.voiceOverNotAnswering:
       fallthrough
     @unknown default:
       return FBAXWriteOutcome.failed(hit.failureReason ?? "the hit-test failed", axError: hit.axError)
@@ -1607,6 +1629,8 @@ private final class AccessibilityRequest {
           client: client, point: CGPoint(x: x, y: y), pid: pid, attributes: attributes, displayID: displayID, clientType: clientType), BridgeAXAnswer.hitTest)
     case let .voiceOverFocus(attributes):
       return BridgeAXAnswer(try FBAXBridgeVoiceOverFocus(client: client, attributes: attributes), BridgeAXAnswer.hitTest)
+    case .voiceOverSpeech:
+      return BridgeAXAnswer(FBAXBridgeVoiceOverSpeech(client: client), BridgeAXAnswer.speech)
     // Writes are point-addressed: a one-shot guest exits between requests, so an element handle cannot
     // survive one.
     case let .write(write):

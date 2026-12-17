@@ -39,6 +39,7 @@ package enum AXBridgeResponse {
     case let .write(answer): success = answer
     case let .setting(answer): success = answer
     case let .displays(answer): success = answer
+    case let .speech(answer): success = answer
     case let .settingSnapshot(answer): success = answer
     case let .quiescence(answer): success = answer
     }
@@ -69,6 +70,10 @@ package enum AXBridgeResponse {
       return .frontmostUnresolved(method: frontmostMethod, reason: message)
     case .assertionFailed:
       return .assertionFailed(message)
+    case .voiceOverOff:
+      return .voiceOverOff
+    case .voiceOverNotAnswering:
+      return .voiceOverNotAnswering(message)
     case .badRequest, .runtimeFailed, .capabilityUnavailable, .none:
       guard let pid else {
         return .guestFailure(message)

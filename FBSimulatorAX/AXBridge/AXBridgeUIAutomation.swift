@@ -348,6 +348,14 @@ final class AXBridgeUIAutomation: AXBridgeTreeReader, @unchecked Sendable {
     }
   }
 
+  func voiceOverSpeech() async throws -> [VoiceOverSpokenEntry] {
+    try await translatingBackendErrors {
+      let response = try await send(.voiceOverSpeech, queryTimeout: simulator.accessibilityTiming.queryTimeout)
+      let record = try AXBridgeResponse.decode(response.answer, as: BridgeAXSpeechResponse.self, context: "VoiceOver speech")
+      return record.entries.map { VoiceOverSpokenEntry(text: $0.text) }
+    }
+  }
+
   func wait(
     _ query: AccessibilityElementQuery,
     timeout: TimeInterval,

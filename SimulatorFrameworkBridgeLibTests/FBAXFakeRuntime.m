@@ -354,6 +354,7 @@ NSDictionary<NSString *, id> *FBAXGeometryDictionaryProbe(BOOL rectangle, BOOL r
   _displayInventoryOutcome = [FBAXDisplayInventoryOutcome available:@[]];
   _hitTestOutcome = [FBAXHitTestOutcome empty];
   _voiceOverFocusOutcome = [FBAXHitTestOutcome empty];
+  _voiceOverSpeechOutcome = [FBAXSpeechOutcome recorded:@[]];
   _windowServerOutcome = [FBAXFrontmostOutcome unresolved:@"no window-server outcome configured"];
   _runningBoardOutcome = [FBAXFrontmostOutcome unresolved:@"no running-board outcome configured"];
   _writeOutcome = [FBAXWriteOutcome written];
@@ -597,6 +598,12 @@ static NSDictionary *FBAXFakeSnapshotNode(FBAXFakeElement *element,
   _lastHitTestDisplayIdentifier = @(displayID);
   _lastHitTestClientType = @(clientType);
   return outcome;
+}
+
+- (FBAXSpeechOutcome *)voiceOverSpeech
+{
+  [self recordOperation:@"voiceOverSpeech"];
+  return self.voiceOverSpeechOutcome;
 }
 
 - (FBAXHitTestOutcome *)voiceOverFocusedElement

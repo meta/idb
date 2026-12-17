@@ -58,12 +58,34 @@ extension AccessibilityClientProviderTests {
     }
 
     @Test
-    func voiceOverBeingOffIsARuntimeFailureNamingIt() {
+    func voiceOverBeingOffHasItsOwnKind() {
       withRuntime { runtime in
-        runtime.voiceOverFocusOutcome = .failed("VoiceOver is off")
+        runtime.voiceOverFocusOutcome = .voiceOverOff()
         let response = AccessibilityService.handleRequest(request) as NSDictionary
         #expect(response["ok"] as? Bool == false)
         #expect(response["error"] as? String == "VoiceOver is off")
+        #expect(response["error_kind"] as? String == "voiceover_off")
+      }
+    }
+
+    @Test
+    func voiceOverNotAnsweringHasItsOwnKind() {
+      withRuntime { runtime in
+        runtime.voiceOverFocusOutcome = .voiceOverNotAnswering("VoiceOver is on, but its process is not running yet")
+        let response = AccessibilityService.handleRequest(request) as NSDictionary
+        #expect(response["ok"] as? Bool == false)
+        #expect(response["error"] as? String == "VoiceOver is on, but its process is not running yet")
+        #expect(response["error_kind"] as? String == "voiceover_not_answering")
+      }
+    }
+
+    @Test
+    func anotherFailureIsARuntimeFailureNamingIt() {
+      withRuntime { runtime in
+        runtime.voiceOverFocusOutcome = .failed("AXVoiceOverServer is unavailable")
+        let response = AccessibilityService.handleRequest(request) as NSDictionary
+        #expect(response["ok"] as? Bool == false)
+        #expect(response["error"] as? String == "AXVoiceOverServer is unavailable")
         #expect(response["error_kind"] as? String == "runtime_failed")
       }
     }
@@ -89,34 +111,38 @@ extension AccessibilityClientProviderTests {
   }
 }
 
-/// What a VoiceOver answer of "no cursor element" means, given what could be observed about the bridge and VoiceOver.
+/// What a nil answer from VoiceOver's server means, given what could be observed about the bridge and VoiceOver.
 @Suite
-struct VoiceOverNoCursorTests {
+struct VoiceOverNilAnswerTests {
   @Test
-  func anEntitledBridgeAndARunningVoiceOverMeanTheCursorIsOnNothing() {
-    #expect(FBAXVoiceOverNoCursorFailure(.granted, .running) == nil)
+  func anEntitledBridgeAndARunningVoiceOverMeanVoiceOverHasNothingToAnswer() {
+    let answer = FBAXVoiceOverNilAnswer(.granted, .running)
+    #expect(answer.status == .answered)
+    #expect(answer.value == nil)
   }
 
   @Test
-  func aMissingEntitlementIsNamed() throws {
-    let failure = try #require(FBAXVoiceOverNoCursorFailure(.absent, .running))
-    #expect(failure.contains("com.apple.accessibility.api"))
+  func aMissingEntitlementIsNamed() {
+    let answer = FBAXVoiceOverNilAnswer(.absent, .running)
+    #expect(answer.status == .failed)
+    #expect(answer.failure?.contains("com.apple.accessibility.api") == true)
   }
 
   @Test
   func unreadableEntitlementsAreNotAnAnswer() {
-    #expect(FBAXVoiceOverNoCursorFailure(.unknown, .running) != nil)
+    #expect(FBAXVoiceOverNilAnswer(.unknown, .running).status == .failed)
   }
 
   @Test
-  func aVoiceOverNotRunningYetIsNamed() throws {
-    let failure = try #require(FBAXVoiceOverNoCursorFailure(.granted, .gone))
-    #expect(failure.contains("not running yet"))
+  func aVoiceOverNotRunningYetIsStillStarting() {
+    let answer = FBAXVoiceOverNilAnswer(.granted, .gone)
+    #expect(answer.status == .notAnswering)
+    #expect(answer.failure?.contains("not running yet") == true)
   }
 
   @Test
   func anUnreadableProcessTableIsNotAnAnswer() {
-    #expect(FBAXVoiceOverNoCursorFailure(.granted, .unknown) != nil)
+    #expect(FBAXVoiceOverNilAnswer(.granted, .unknown).status == .failed)
   }
 }
 
@@ -132,7 +158,7 @@ private let voiceOverSleep: @convention(c) (Double) -> Void = { seconds in
   }
 }
 
-/// How a read of VoiceOver's cursor tells VoiceOver not replying from VoiceOver naming nothing.
+/// How a read of VoiceOver's server tells VoiceOver not replying from VoiceOver answering nil.
 @Suite(.serialized)
 struct VoiceOverReplyWaitTests {
   private var wait: FBAXVoiceOverReplyWait {
@@ -143,7 +169,7 @@ struct VoiceOverReplyWaitTests {
   private func read(_ replies: [(answer: Any?, seconds: Double)]) -> (answer: Any?, answered: Bool, reads: Int, sleeps: Int) {
     voiceOverClock.withLock { $0 = (now: 0, sleeps: 0) }
     let reads = OSAllocatedUnfairLock(initialState: 0)
-    let reply = FBAXReadVoiceOverCursor(
+    let reply = FBAXReadVoiceOverServer(
       {
         let index = reads.withLock { count -> Int in
           count += 1
@@ -154,7 +180,7 @@ struct VoiceOverReplyWaitTests {
         voiceOverClock.withLock { $0.now += seconds }
         return reply.answer
       }, wait)
-    return (reply.element, reply.answered, reads.withLock { $0 }, voiceOverClock.withLock { $0.sleeps })
+    return (reply.answer, reply.answered, reads.withLock { $0 }, voiceOverClock.withLock { $0.sleeps })
   }
 
   @Test

@@ -54,10 +54,13 @@ NS_ASSUME_NONNULL_BEGIN
  * nil when VoiceOver is off or its cursor is on nothing.
  */
 - (nullable NSData *)currentFocusedElement;
-@end
-
-@protocol AXVoiceOverServerClass <NSObject>
-+ (nullable AXVoiceOverServer *)server;
+/**
+ * VoiceOver's record of what it spoke, newest first: one dictionary per output, with the text it spoke as
+ * `combinedActionString`. VoiceOver cuts each text to
+ * 64 UTF-16 code units, keeps no time for it, and starts the record again when it restarts. Nil when VoiceOver is off
+ * or the client lacks the entitlement.
+ */
+- (nullable NSArray<NSDictionary<NSString *, id> *> *)lastSpokenContents;
 @end
 
 // `bool` rather than `BOOL`: the same in the ABI on arm64, and imported into Swift as `Bool` on every

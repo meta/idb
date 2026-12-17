@@ -76,6 +76,8 @@ struct AXWireContractTests {
       .assertionFailed: "assertion_failed",
       .runtimeFailed: "runtime_failed",
       .capabilityUnavailable: "capability_unavailable",
+      .voiceOverOff: "voiceover_off",
+      .voiceOverNotAnswering: "voiceover_not_answering",
     ]
     #expect(Set(AXWire.ErrorKind.allCases) == Set(expected.keys), "every failure kind must have its wire value pinned")
     for (kind, wireValue) in expected {
@@ -119,6 +121,7 @@ struct AXWireContractTests {
       .settingsObserve: "settings-observe",
       .quiet: "quiet",
       .voiceOverFocus: "voiceover-focus",
+      .voiceOverSpeech: "voiceover-speech",
     ]
     #expect(Set(AXWire.Verb.allCases) == Set(expected.keys), "every verb must have its wire value pinned")
     for (verb, wireValue) in expected {

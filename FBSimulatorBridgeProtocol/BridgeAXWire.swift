@@ -140,6 +140,10 @@ public enum BridgeAXWire {
     /// The guest cannot do what was asked on this simulator: its runtime lacks the capability, such as
     /// display discovery, or a window it would scope by reports no display.
     case capabilityUnavailable = "capability_unavailable"
+    /// VoiceOver is off, so it cannot answer a VoiceOver read: its cursor or what it spoke.
+    case voiceOverOff = "voiceover_off"
+    /// VoiceOver is on and did not answer a VoiceOver read in time, as while it starts.
+    case voiceOverNotAnswering = "voiceover_not_answering"
   }
 
   /// What a failed write did to the application, as the guest's `effect` reports it. Absent means
@@ -169,6 +173,8 @@ public enum BridgeAXWire {
     case quiet
     /// Reads the element VoiceOver's cursor is on, as `hittest` reads the element at a point.
     case voiceOverFocus = "voiceover-focus"
+    /// Reads VoiceOver's record of what it spoke, newest first.
+    case voiceOverSpeech = "voiceover-speech"
   }
 
   /// The fields of a request, in both spellings the guest accepts them in.

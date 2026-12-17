@@ -46,6 +46,10 @@ public enum AXBridgeError: LocalizedError, Sendable {
   case guestFailure(String)
   /// The guest sent nothing back within the `after` seconds the caller allowed one round trip.
   case guestNotAnswering(after: TimeInterval)
+  /// VoiceOver is off, so the guest could not ask it.
+  case voiceOverOff
+  /// VoiceOver is on and did not answer the guest in time, as while it starts. The message is the guest's own detail.
+  case voiceOverNotAnswering(String)
 
   public var errorDescription: String? {
     switch self {
@@ -69,6 +73,10 @@ public enum AXBridgeError: LocalizedError, Sendable {
       return "The axbridge guest failed: \(message)"
     case let .guestNotAnswering(after):
       return unsafe String(format: "The axbridge guest did not answer within %.1fs", after)
+    case .voiceOverOff:
+      return "VoiceOver is off. Turn it on with: idb set voiceover enable"
+    case .voiceOverNotAnswering:
+      return "VoiceOver is still starting. Try again in a few seconds."
     }
   }
 

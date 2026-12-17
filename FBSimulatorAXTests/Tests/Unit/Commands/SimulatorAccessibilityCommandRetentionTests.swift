@@ -15,6 +15,7 @@ enum SimulatorAccessibilityCommandAccessor: CaseIterable, Sendable {
   case accessibility
   case coreSimulatorAccessibility
   case idleSync
+  case voiceOverOutputLog
 
   func resolve(on simulator: Simulator) {
     switch self {
@@ -29,6 +30,8 @@ enum SimulatorAccessibilityCommandAccessor: CaseIterable, Sendable {
       _ = simulator.accessibility(through: .coreSimulator)
     case .idleSync:
       _ = simulator.idleSyncHost
+    case .voiceOverOutputLog:
+      _ = simulator.voiceOverOutputLog
     }
   }
 }

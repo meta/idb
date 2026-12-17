@@ -15,6 +15,7 @@ import Foundation
   case write(BridgeAXWriteResponse)
   case setting(BridgeAXSettingResponse)
   case displays(BridgeAXDisplayInventory)
+  case speech(BridgeAXSpeechResponse)
   case settingSnapshot(BridgeAXSettingSnapshot)
   case quiescence(BridgeAXQuiescenceEvent)
   /// Why the request could not be answered, which reads the same whatever it asked.
@@ -26,6 +27,7 @@ import Foundation
   private enum WriteCodingKeys: String, CodingKey { case _0 = "response" }
   private enum SettingCodingKeys: String, CodingKey { case _0 = "response" }
   private enum DisplaysCodingKeys: String, CodingKey { case _0 = "inventory" }
+  private enum SpeechCodingKeys: String, CodingKey { case _0 = "response" }
   private enum SettingSnapshotCodingKeys: String, CodingKey { case _0 = "snapshot" }
   private enum QuiescenceCodingKeys: String, CodingKey { case _0 = "event" }
   private enum FailureCodingKeys: String, CodingKey { case _0 = "reason" }

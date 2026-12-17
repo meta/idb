@@ -110,7 +110,8 @@ public extension AXBridgeError {
   /// case here sent nothing.
   var retry: UIAutomationRetry {
     switch self {
-    case .frontmostUnresolved, .guestFailure, .applicationUnavailable, .applicationNotResponding, .guestNotAnswering:
+    case .frontmostUnresolved, .guestFailure, .applicationUnavailable, .applicationNotResponding, .guestNotAnswering,
+      .voiceOverOff, .voiceOverNotAnswering:
       return .nothingWritten
     case .assertionFailed:
       return .rereadFirst

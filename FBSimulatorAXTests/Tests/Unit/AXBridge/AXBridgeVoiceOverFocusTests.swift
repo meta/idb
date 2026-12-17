@@ -82,6 +82,28 @@ struct AXBridgeVoiceOverFocusTests {
   }
 
   @Test
+  func voiceOverOffAndStartingAreTheErrorsTheSpeechReadThrows() async throws {
+    let (off, _) = reader(answering: try failureAnswer("VoiceOver is off", kind: "voiceover_off"))
+    await #expect {
+      _ = try await off.voiceOverFocus(options: AccessibilityRequestOptions())
+    } throws: { error in
+      guard case .voiceOverOff = error as? AXBridgeError else {
+        return false
+      }
+      return true
+    }
+    let (starting, _) = reader(answering: try failureAnswer("VoiceOver is on, but its process is not running yet", kind: "voiceover_not_answering"))
+    await #expect {
+      _ = try await starting.voiceOverFocus(options: AccessibilityRequestOptions())
+    } throws: { error in
+      guard case .voiceOverNotAnswering = error as? AXBridgeError else {
+        return false
+      }
+      return "\(error)" == "VoiceOver is still starting. Try again in a few seconds."
+    }
+  }
+
+  @Test
   func aNamedClientIsRejectedRatherThanIgnored() async throws {
     let (reader, transport) = reader(answering: try emptyHitAnswer())
     await #expect(throws: UIAutomationError.self) {

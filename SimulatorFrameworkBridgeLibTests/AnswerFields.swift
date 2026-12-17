@@ -26,6 +26,7 @@ func answerFields(_ answer: BridgeAXAnswer) -> [String: Any] {
   case let .write(.written(pid)): return succeeded(["pid": pid])
   case let .setting(response): return succeeded(fields(response))
   case let .displays(inventory): return succeeded(fields(inventory))
+  case let .speech(response): return succeeded(fields(response))
   case let .settingSnapshot(snapshot): return succeeded(fields(snapshot))
   case let .quiescence(event): return succeeded(fields(event))
   case let .failure(failure): return fields(failure).merging(["ok": false]) { $1 }

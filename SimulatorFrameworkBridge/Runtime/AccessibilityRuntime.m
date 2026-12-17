@@ -277,6 +277,16 @@ static void FBAXSettingChanged(__unused CFNotificationCenterRef center,
                         failureReason:failureReason];
 }
 
++ (instancetype)voiceOverOff
+{
+  return [[self alloc] initWithStatus:FBAXHitTestStatusVoiceOverOff element:nil owningProcessIdentifier:0 failureReason:nil];
+}
+
++ (instancetype)voiceOverNotAnswering:(NSString *)failureReason
+{
+  return [[self alloc] initWithStatus:FBAXHitTestStatusVoiceOverNotAnswering element:nil owningProcessIdentifier:0 failureReason:failureReason];
+}
+
 + (instancetype)failedWithAXError:(int32_t)axError
 {
   FBAXHitTestOutcome *outcome = [self failed:[NSString stringWithFormat:@"the hit-test failed with %@", FBAXErrorDescription(axError)]];
@@ -424,6 +434,56 @@ static void FBAXSettingChanged(__unused CFNotificationCenterRef center,
 + (instancetype)failed:(NSString *)failureReason
 {
   return [[self alloc] initWithStatus:FBAXDisplayInventoryStatusFailed displays:@[] failureReason:failureReason];
+}
+
+@end
+
+@implementation FBAXSpokenEntry
+
+- (instancetype)initWithText:(NSString *)text
+{
+  self = [super init];
+  if (self) {
+    _text = [text copy];
+  }
+  return self;
+}
+
+@end
+
+@implementation FBAXSpeechOutcome
+
+- (instancetype)initWithStatus:(FBAXSpeechStatus)status
+                       entries:(NSArray<FBAXSpokenEntry *> *)entries
+                 failureReason:(nullable NSString *)failureReason
+{
+  self = [super init];
+  if (self) {
+    _status = status;
+    _entries = [entries copy];
+    _failureReason = [failureReason copy];
+  }
+  return self;
+}
+
++ (instancetype)recorded:(NSArray<FBAXSpokenEntry *> *)entries
+{
+  return [[self alloc] initWithStatus:FBAXSpeechStatusRecorded entries:entries failureReason:nil];
+}
+
++ (instancetype)failed:(NSString *)failureReason
+{
+  return [[self alloc] initWithStatus:FBAXSpeechStatusFailed entries:@[] failureReason:failureReason];
+}
+
++ (instancetype)voiceOverOff
+{
+  return [[self alloc] initWithStatus:FBAXSpeechStatusVoiceOverOff entries:@[] failureReason:@"VoiceOver is off"];
+}
+
++ (instancetype)voiceOverNotAnswering:(NSString *)failureReason
+{
+  return [[self alloc] initWithStatus:FBAXSpeechStatusVoiceOverNotAnswering entries:@[] failureReason:failureReason];
 }
 
 @end
@@ -601,6 +661,7 @@ static const FBAXBoundSelector kFBAXBoundSelectors[] = {
   {"AXSettings", "setEnhanceBackgroundContrastEnabled:", NO, "v@:B"},
   {"AXVoiceOverServer", "server", YES, "@@:"},
   {"AXVoiceOverServer", "currentFocusedElement", NO, "@@:"},
+  {"AXVoiceOverServer", "lastSpokenContents", NO, "@@:"},
   // AccessibilityPlatformTranslation
   {"AXPTranslator", "sharediOSInstance", YES, "@@:"},
   {"AXPTranslator", "frontmostApplicationWithDisplayId:bridgeDelegateToken:", NO, "@@:I@"},
@@ -1352,13 +1413,13 @@ static void FBAXVoiceOverWaitSleep(double seconds)
   usleep((useconds_t)(seconds * USEC_PER_SEC));
 }
 
-@implementation FBAXVoiceOverCursorReply
+@implementation FBAXVoiceOverServerReply
 
-- (instancetype)initWithElement:(nullable id)element answered:(BOOL)answered
+- (instancetype)initWithAnswer:(nullable id)answer answered:(BOOL)answered
 {
   self = [super init];
   if (self) {
-    _element = element;
+    _answer = answer;
     _answered = answered;
   }
   return self;
@@ -1366,7 +1427,22 @@ static void FBAXVoiceOverWaitSleep(double seconds)
 
 @end
 
-FBAXVoiceOverCursorReply *FBAXReadVoiceOverCursor(id _Nullable (^read)(void), FBAXVoiceOverReplyWait wait)
+@implementation FBAXVoiceOverAnswer
+
+- (instancetype)initWithStatus:(FBAXVoiceOverAnswerStatus)status value:(nullable id)value failure:(nullable NSString *)failure
+{
+  self = [super init];
+  if (self) {
+    _status = status;
+    _value = value;
+    _failure = [failure copy];
+  }
+  return self;
+}
+
+@end
+
+FBAXVoiceOverServerReply *FBAXReadVoiceOverServer(id _Nullable (^read)(void), FBAXVoiceOverReplyWait wait)
 {
   double (*now)(void) = wait.now ?: FBAXVoiceOverWaitNow;
   void (*sleep)(double) = wait.sleep ?: FBAXVoiceOverWaitSleep;
@@ -1375,10 +1451,10 @@ FBAXVoiceOverCursorReply *FBAXReadVoiceOverCursor(id _Nullable (^read)(void), FB
     const double asked = now();
     id answer = read();
     if (answer || now() - asked < wait.noReplySeconds) {
-      return [[FBAXVoiceOverCursorReply alloc] initWithElement:answer answered:YES];
+      return [[FBAXVoiceOverServerReply alloc] initWithAnswer:answer answered:YES];
     }
     if (now() >= deadline) {
-      return [[FBAXVoiceOverCursorReply alloc] initWithElement:nil answered:NO];
+      return [[FBAXVoiceOverServerReply alloc] initWithAnswer:nil answered:NO];
     }
     sleep(wait.interval);
   }
@@ -1400,21 +1476,87 @@ FBAXEntitlementPresence FBAXMainExecutableEntitlement(NSString *key)
   return [value isKindOfClass:NSNumber.class] && [value boolValue] ? FBAXEntitlementPresenceGranted : FBAXEntitlementPresenceAbsent;
 }
 
-NSString *_Nullable FBAXVoiceOverNoCursorFailure(FBAXEntitlementPresence entitlement, FBAXProcessPresence voiceOver)
+FBAXVoiceOverAnswer *FBAXVoiceOverNilAnswer(FBAXEntitlementPresence entitlement, FBAXProcessPresence voiceOver)
 {
   if (entitlement == FBAXEntitlementPresenceAbsent) {
-    return @"VoiceOver named no cursor element, and this bridge lacks the com.apple.accessibility.api entitlement VoiceOver requires before it answers";
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusFailed
+                                                 value:nil
+                                               failure:@"VoiceOver answered nothing, and this bridge lacks the com.apple.accessibility.api entitlement VoiceOver requires before it answers"];
   }
   if (entitlement != FBAXEntitlementPresenceGranted) {
-    return @"VoiceOver named no cursor element, and this bridge's entitlements could not be read to tell that from a refusal";
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusFailed
+                                                 value:nil
+                                               failure:@"VoiceOver answered nothing, and this bridge's entitlements could not be read to tell that from a refusal"];
   }
   if (voiceOver == FBAXProcessPresenceGone) {
-    return @"VoiceOver is on, but its process is not running yet";
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusNotAnswering value:nil failure:@"VoiceOver is on, but its process is not running yet"];
   }
   if (voiceOver != FBAXProcessPresenceRunning) {
-    return @"VoiceOver named no cursor element, and whether its process is running could not be read";
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusFailed value:nil failure:@"VoiceOver answered nothing, and whether its process is running could not be read"];
   }
-  return nil;
+  return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusAnswered value:nil failure:nil];
+}
+
+/**
+ * Asks VoiceOver's server: `selector` is the server method `ask` calls. Each attempt makes a server of its own, not
+ * the shared `+server`: that one keeps its connection to the VoiceOver process it first reached, and answers nothing
+ * once VoiceOver has been turned off and on again.
+ */
+static FBAXVoiceOverAnswer *FBAXAskVoiceOver(SEL selector, id _Nullable (^ask)(AXVoiceOverServer *server))
+{
+  // The stored preference, not `_AXSVoiceOverTouchEnabled`: this guest may outlive the VoiceOver setting it
+  // started with, and libAccessibility's getter keeps the value it first cached.
+  if (!FBAXStoredAccessibilityPreference(@"VoiceOverTouchEnabled")) {
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusOff value:nil failure:nil];
+  }
+  Class serverClass = objc_lookUpClass("AXVoiceOverServer");
+  if (!serverClass) {
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusFailed value:nil failure:@"AXVoiceOverServer is unavailable"];
+  }
+  __block NSString *serverFailure = nil;
+  FBAXVoiceOverServerReply *reply = FBAXReadVoiceOverServer(^id _Nullable {
+    AXVoiceOverServer *server = [[serverClass alloc] init];
+    if (!server || ![server respondsToSelector:selector]) {
+      serverFailure = server ? [NSString stringWithFormat:@"AXVoiceOverServer does not answer -%@", NSStringFromSelector(selector)] : @"AXVoiceOverServer could not be created";
+      return NSNull.null;
+    }
+    return ask(server);
+  }, FBAXVoiceOverReplyDefaultWait);
+  if (serverFailure) {
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusFailed value:nil failure:serverFailure];
+  }
+  if (!reply.answer && !reply.answered) {
+    NSString *failure = [NSString stringWithFormat:@"VoiceOver did not answer within %.0f s; it may still be starting", FBAXVoiceOverReplyDefaultWait.waitSeconds];
+    return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusNotAnswering value:nil failure:failure];
+  }
+  if (!reply.answer) {
+    return FBAXVoiceOverNilAnswer(FBAXMainExecutableEntitlement(@"com.apple.accessibility.api"), FBAXSimulatorProcessPresence("vot"));
+  }
+  return [[FBAXVoiceOverAnswer alloc] initWithStatus:FBAXVoiceOverAnswerStatusAnswered value:reply.answer failure:nil];
+}
+
+FBAXSpeechOutcome *FBAXSpeechOutcomeFromRecord(id _Nullable record)
+{
+  if (![record isKindOfClass:NSArray.class]) {
+    Class recordClass = [record class];
+    return [FBAXSpeechOutcome failed:[NSString stringWithFormat:@"VoiceOver answered its spoken record with %@, not a list", recordClass ? NSStringFromClass(recordClass) : @"nothing"]];
+  }
+  NSMutableArray<FBAXSpokenEntry *> *entries = [NSMutableArray array];
+  for (id item in (NSArray *)record) {
+    if (![item isKindOfClass:NSDictionary.class]) {
+      return [FBAXSpeechOutcome failed:[NSString stringWithFormat:@"VoiceOver's spoken record holds %@, not an entry", NSStringFromClass([item class])]];
+    }
+    id text = ((NSDictionary *)item)[@"combinedActionString"];
+    // An output that played only a sound, such as a tap on empty space, is recorded with no text: nothing was spoken.
+    if (!text) {
+      continue;
+    }
+    if (![text isKindOfClass:NSString.class]) {
+      return [FBAXSpeechOutcome failed:[NSString stringWithFormat:@"VoiceOver's spoken record holds an entry whose text is %@, not a string", NSStringFromClass([text class])]];
+    }
+    [entries addObject:[[FBAXSpokenEntry alloc] initWithText:text]];
+  }
+  return [FBAXSpeechOutcome recorded:entries];
 }
 
 @implementation FBAXLiveRuntime
@@ -2035,40 +2177,22 @@ static NSError *FBAXSnapshotFailure(NSInteger code, NSString *description)
   if (!_functions.voiceOverEnabled || !_functions.createWithData) {
     return [FBAXHitTestOutcome failed:@"reading the VoiceOver cursor is unsupported on this runtime"];
   }
-  // The stored preference, not `_AXSVoiceOverTouchEnabled`: this guest may outlive the VoiceOver setting it
-  // started with, and libAccessibility's getter keeps the value it first cached.
-  if (!FBAXStoredAccessibilityPreference(@"VoiceOverTouchEnabled")) {
-    return [FBAXHitTestOutcome failed:@"VoiceOver is off"];
-  }
-  Class<AXVoiceOverServerClass> serverClass = (Class<AXVoiceOverServerClass>)objc_lookUpClass("AXVoiceOverServer");
-  if (!serverClass) {
-    return [FBAXHitTestOutcome failed:@"AXVoiceOverServer is unavailable"];
-  }
-  // A server of its own per attempt, not the shared `+server`: that one keeps its connection to the VoiceOver
-  // process it first reached, and answers nothing once VoiceOver has been turned off and on again.
-  __block NSString *serverFailure = nil;
-  FBAXVoiceOverCursorReply *reply = FBAXReadVoiceOverCursor(^id _Nullable {
-    AXVoiceOverServer *server = [[(Class)serverClass alloc] init];
-    if (!server || ![server respondsToSelector:@selector(currentFocusedElement)]) {
-      serverFailure = server ? @"AXVoiceOverServer cannot report its cursor element" : @"AXVoiceOverServer could not be created";
-      return NSNull.null;
-    }
+  FBAXVoiceOverAnswer *reply = FBAXAskVoiceOver(@selector(currentFocusedElement), ^id _Nullable (AXVoiceOverServer *server) {
     return [server currentFocusedElement];
-  }, FBAXVoiceOverReplyDefaultWait);
-  if (serverFailure) {
-    return [FBAXHitTestOutcome failed:serverFailure];
+  });
+  if (reply.status == FBAXVoiceOverAnswerStatusOff) {
+    return [FBAXHitTestOutcome voiceOverOff];
+  }
+  if (reply.status == FBAXVoiceOverAnswerStatusNotAnswering) {
+    return [FBAXHitTestOutcome voiceOverNotAnswering:reply.failure ?: @"VoiceOver did not answer"];
+  }
+  if (reply.status != FBAXVoiceOverAnswerStatusAnswered) {
+    return [FBAXHitTestOutcome failed:reply.failure ?: @"VoiceOver did not answer"];
   }
   // `id`, not the declared `NSData *`: what the private server answers with is checked, not assumed.
-  id answer = reply.element;
-  if (!answer && !reply.answered) {
-    return [FBAXHitTestOutcome failed:[NSString stringWithFormat:@"VoiceOver did not answer within %.0f s; it may still be starting", FBAXVoiceOverReplyDefaultWait.waitSeconds]];
-  }
+  id answer = reply.value;
   if (!answer) {
-    NSString *failure = FBAXVoiceOverNoCursorFailure(
-      FBAXMainExecutableEntitlement(@"com.apple.accessibility.api"),
-      FBAXSimulatorProcessPresence("vot")
-    );
-    return failure ? [FBAXHitTestOutcome failed:failure] : [FBAXHitTestOutcome empty];
+    return [FBAXHitTestOutcome empty];
   }
   if (![answer isKindOfClass:NSData.class]) {
     return [FBAXHitTestOutcome failed:[NSString stringWithFormat:@"AXVoiceOverServer answered with %@, not a serialized element", NSStringFromClass([answer class])]];
@@ -2097,6 +2221,30 @@ static NSError *FBAXSnapshotFailure(NSInteger code, NSString *description)
     return [FBAXHitTestOutcome failed:@"failed to wrap the VoiceOver cursor element"];
   }
   return [FBAXHitTestOutcome hit:element owningProcessIdentifier:owningPid];
+}
+
+- (FBAXSpeechOutcome *)voiceOverSpeech
+{
+  if (!_functions.voiceOverEnabled) {
+    return [FBAXSpeechOutcome failed:@"reading what VoiceOver spoke is unsupported on this runtime"];
+  }
+  FBAXVoiceOverAnswer *reply = FBAXAskVoiceOver(@selector(lastSpokenContents), ^id _Nullable (AXVoiceOverServer *server) {
+    return [server lastSpokenContents];
+  });
+  if (reply.status == FBAXVoiceOverAnswerStatusOff) {
+    return [FBAXSpeechOutcome voiceOverOff];
+  }
+  if (reply.status == FBAXVoiceOverAnswerStatusNotAnswering) {
+    return [FBAXSpeechOutcome voiceOverNotAnswering:reply.failure ?: @"VoiceOver did not answer"];
+  }
+  if (reply.status != FBAXVoiceOverAnswerStatusAnswered) {
+    return [FBAXSpeechOutcome failed:reply.failure ?: @"VoiceOver did not answer"];
+  }
+  // VoiceOver answers its record to an entitled client whenever it runs.
+  if (!reply.value) {
+    return [FBAXSpeechOutcome failed:@"VoiceOver is running but gave no spoken record"];
+  }
+  return FBAXSpeechOutcomeFromRecord(reply.value);
 }
 
 - (FBAXHitTestOutcome *)hitTestAtPoint:(CGPoint)point processIdentifier:(pid_t)pid

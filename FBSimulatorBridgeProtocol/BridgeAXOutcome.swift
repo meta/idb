@@ -138,6 +138,25 @@ public struct BridgeAXSettingResponse: Codable, Equatable, Sendable {
   }
 }
 
+/// The answer to a `voiceover-speech`: VoiceOver's record of what it spoke, newest first, as VoiceOver keeps it.
+public struct BridgeAXSpeechResponse: Codable, Equatable, Sendable {
+  /// One thing VoiceOver spoke.
+  public struct Entry: Codable, Equatable, Sendable {
+    /// The text as VoiceOver recorded it. VoiceOver cuts what it records to 64 UTF-16 code units.
+    public var text: String
+
+    public init(text: String) {
+      self.text = text
+    }
+  }
+
+  public var entries: [Entry]
+
+  public init(entries: [Entry]) {
+    self.entries = entries
+  }
+}
+
 // MARK: - Streams
 
 /// One frame of a `settings-observe` stream: the observed setting's state, and the state of every other setting

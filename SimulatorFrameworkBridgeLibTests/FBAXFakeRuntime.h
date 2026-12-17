@@ -157,6 +157,8 @@ NSDictionary<NSString *, id> *FBAXGeometryDictionaryProbe(BOOL rectangle, BOOL r
 @property (nonatomic, strong) FBAXHitTestOutcome *hitTestOutcome;
 /** What `-voiceOverFocusedElement` answers with. */
 @property (nonatomic, strong) FBAXHitTestOutcome *voiceOverFocusOutcome;
+/** What `-voiceOverSpeech` answers with. */
+@property (nonatomic, strong) FBAXSpeechOutcome *voiceOverSpeechOutcome;
 /** What `-windowServerFrontmost` answers with. */
 @property (nonatomic, strong) FBAXFrontmostOutcome *windowServerOutcome;
 /** What `-runningBoardFrontmost` answers with. */
