@@ -1227,8 +1227,8 @@ class Client(ABC):
     async def launch(
         self,
         bundle_id: str,
-        env: dict[str, str] | None = None,
         args: list[str] | None = None,
+        env: dict[str, str] | None = None,
         foreground_if_running: bool = False,
         wait_for_debugger: bool = False,
         stop: asyncio.Event | None = None,

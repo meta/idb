@@ -23,12 +23,13 @@ from collections.abc import (
     AsyncIterable,
     AsyncIterator,
     Callable,
+    Coroutine,
     Iterable,
 )
 from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 import idb.common.plugin as plugin
 from grpclib.client import Channel
@@ -379,12 +380,23 @@ def _posture_confirmation(confirmation: int) -> PostureConfirmation:
         ) from error
 
 
-def log_and_handle_exceptions(grpc_method_name: str):  # pyre-ignore
+_AsyncFunctionT = TypeVar(
+    "_AsyncFunctionT",
+    bound=Callable[..., Coroutine[Any, Any, object]]
+    | Callable[..., AsyncIterator[object]],
+)
+
+
+class _AsyncDecorator(Protocol):
+    def __call__(self, func: _AsyncFunctionT, /) -> _AsyncFunctionT: ...
+
+
+def log_and_handle_exceptions(grpc_method_name: str) -> _AsyncDecorator:
     metadata: LoggingMetadata = {
         "grpc_method_name": grpc_method_name,
     }
 
-    def decorating(func) -> Any:  # pyre-ignore:
+    def decorating(func: Callable[..., Any]) -> Any:  # pyre-ignore
         @functools.wraps(func)
         @log_call(name=func.__name__, metadata=metadata)
         async def func_wrapper(*args: Any, **kwargs: Any) -> Any:  # pyre-ignore
