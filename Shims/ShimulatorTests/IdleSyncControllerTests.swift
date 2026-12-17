@@ -127,6 +127,18 @@ struct IdleSyncControllerTests {
       try state(controller.poll(admission)) == IdleSyncState(idleSince: nil, reasons: ["animation", "transition"]))
   }
 
+  @Test("A layout change reports its own reason and combines with other busy reasons")
+  func layoutReason() throws {
+    let probe = ScriptedProbe()
+    let controller = IdleSyncController(probe: probe)
+    let admission = try controller.start(IdleSyncParameters())
+    probe.next([.layout], idleSince: 15, at: 20)
+    probe.next([.animation, .layout], idleSince: 15, at: 30)
+    #expect(try state(controller.poll(admission)) == IdleSyncState(idleSince: nil, reasons: ["layout"]))
+    #expect(
+      try state(controller.poll(admission)) == IdleSyncState(idleSince: nil, reasons: ["animation", "layout"]))
+  }
+
   @Test("Equal states are equal updates, so the client sends each state once")
   func equalStatesAreEqualUpdates() throws {
     let probe = ScriptedProbe()

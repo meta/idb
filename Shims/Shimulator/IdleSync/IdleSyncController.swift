@@ -131,8 +131,56 @@ public struct IdleSyncAnimation {
   }
 }
 
+/// Per-layer burst state for `IdleSyncLayout.evaluate`.
+public struct IdleSyncLayoutRun: Equatable, Sendable {
+  public var runStartMs: UInt64
+  public var lastChangeMs: UInt64
+  public var hasRun: Bool
+
+  public init(runStartMs: UInt64 = 0, lastChangeMs: UInt64 = 0, hasRun: Bool = false) {
+    self.runStartMs = runStartMs
+    self.lastChangeMs = lastChangeMs
+    self.hasRun = hasRun
+  }
+}
+
+/// Decides whether a `CALayer` geometry change (`setPosition:` or `setBounds:`) keeps the process busy.
+public enum IdleSyncLayout {
+  /// Sub-half-point changes are layout jitter rather than visible movement.
+  public static let thresholdPt: Double = 0.5
+  /// A pause longer than this restarts the layer's burst; 1.5 s gives 1 Hz tickers headroom so jitter stays capped.
+  public static let breakGapMs: UInt64 = 1_500
+  /// Uninterrupted changes on one layer longer than this are tickers or progress loops, capped per layer.
+  public static let longestTrackedMs: UInt64 = 2_000
+
+  /// Single source of truth for the finite > 0.5 pt threshold, called by the Objective-C tracker before any view or
+  /// associated-object lookup.
+  public static func exceedsThreshold(deltaA: Double, deltaB: Double) -> Bool {
+    deltaA.isFinite && deltaB.isFinite && (abs(deltaA) > thresholdPt || abs(deltaB) > thresholdPt)
+  }
+
+  /// Evaluates one qualifying geometry change, updating `run` when the delta exceeds the threshold and returning
+  /// whether `layout` is busy.
+  public static func evaluate(
+    deltaA: Double,
+    deltaB: Double,
+    nowMs: UInt64,
+    run: inout IdleSyncLayoutRun
+  ) -> Bool {
+    guard exceedsThreshold(deltaA: deltaA, deltaB: deltaB) else {
+      return false
+    }
+    if !run.hasRun || nowMs < run.lastChangeMs || nowMs - run.lastChangeMs > breakGapMs {
+      run.runStartMs = nowMs
+      run.hasRun = true
+    }
+    run.lastChangeMs = nowMs
+    return nowMs >= run.runStartMs && nowMs - run.runStartMs < longestTrackedMs
+  }
+}
+
 /// The trackers the controller reads; the shim's observe the main run loop, Core Animation, scrolling, display links,
-/// transitions and whether the app ignores input.
+/// transitions, layout changes and whether the app ignores input.
 public protocol IdleSyncProbe {
   func sample() -> IdleSyncSample
   /// `nil` restores the trackers' own threshold.

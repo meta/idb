@@ -25,6 +25,9 @@ typedef struct {
   // A view controller transition, or a scene or the app coming to the foreground, has not finished, or finished within
   // the settle window, unless it began longer ago than the cap.
   bool transitioning;
+  // A view in a window moved or resized on the main thread within the settle window, unless changes have run without a
+  // break for longer than the cap.
+  bool layoutActive;
   // Wall-clock milliseconds when the process last finished handling the end of a touch sequence or a key press, or 0
   // if it never has.
   uint64_t lastInputAt;
@@ -66,3 +69,16 @@ typedef struct {
   double seconds;
   bool fromCommit;
 } FBIdleSyncAnimationBusy;
+
+// Per-layer layout burst state passed to and returned from `FBIdleSyncEvaluateLayout`.
+typedef struct {
+  uint64_t runStartMs;
+  uint64_t lastChangeMs;
+  bool hasRun;
+} FBIdleSyncLayoutRun;
+
+// What `FBIdleSyncEvaluateLayout` answers: updated run state and whether `layout` counts as busy.
+typedef struct {
+  FBIdleSyncLayoutRun run;
+  bool busy;
+} FBIdleSyncLayoutResult;

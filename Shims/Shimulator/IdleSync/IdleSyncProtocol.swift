@@ -39,6 +39,9 @@ public enum IdleSyncReason: String, CaseIterable, Sendable {
   /// A view controller transition, or a scene or the app coming to the foreground, that has not finished, unless it
   /// began more than 2 s ago.
   case transition
+  /// A view in a window moving or resizing on the main thread, unless changes have run without a break for longer than
+  /// 2 s.
+  case layout
 }
 
 /// What a process reports whenever it goes busy or idle, or what keeps it busy changes.

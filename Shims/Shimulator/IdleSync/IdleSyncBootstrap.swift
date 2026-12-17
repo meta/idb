@@ -18,7 +18,7 @@ private struct TrackerProbe: IdleSyncProbe {
     for (holds, reason) in [
       (sample.mainBusy, IdleSyncReason.main), (sample.animating, .animation), (sample.scrolling, .scroll),
       (sample.ignoringInteraction, .interaction), (sample.displayLinkActive, .displayLink),
-      (sample.transitioning, .transition),
+      (sample.transitioning, .transition), (sample.layoutActive, .layout),
     ] where holds {
       reasons.append(reason)
     }
@@ -43,6 +43,34 @@ func FBIdleSyncMeasureAnimation(_ animation: FBIdleSyncAnimation) -> FBIdleSyncA
     layerTime: animation.layerTime,
     layerSpeed: animation.layerSpeed, transactionDuration: animation.transactionDuration)
   return FBIdleSyncAnimationBusy(seconds: timing.busySeconds ?? -1, fromCommit: timing.busyFromCommit)
+}
+
+/// Called by the layout geometry tracker before checking `layer.delegate` or associated objects.
+// patternlint-disable-next-line cdecl-unsupported
+@_cdecl("FBIdleSyncLayoutExceedsThreshold")
+func FBIdleSyncLayoutExceedsThreshold(_ deltaA: Double, _ deltaB: Double) -> Bool {
+  IdleSyncLayout.exceedsThreshold(deltaA: deltaA, deltaB: deltaB)
+}
+
+/// Called by the layout geometry tracker for each qualifying main-thread layer move or resize.
+// patternlint-disable-next-line cdecl-unsupported
+@_cdecl("FBIdleSyncEvaluateLayout")
+func FBIdleSyncEvaluateLayout(
+  _ deltaA: Double,
+  _ deltaB: Double,
+  _ nowMs: UInt64,
+  _ previous: FBIdleSyncLayoutRun
+) -> FBIdleSyncLayoutResult {
+  var run = IdleSyncLayoutRun(
+    runStartMs: previous.runStartMs,
+    lastChangeMs: previous.lastChangeMs,
+    hasRun: previous.hasRun)
+  let busy = IdleSyncLayout.evaluate(
+    deltaA: deltaA, deltaB: deltaB, nowMs: nowMs, run: &run)
+  return FBIdleSyncLayoutResult(
+    run: FBIdleSyncLayoutRun(
+      runStartMs: run.runStartMs, lastChangeMs: run.lastChangeMs, hasRun: run.hasRun),
+    busy: busy)
 }
 
 /// Called once, at load, by an armed process; the trackers are already running.

@@ -43,6 +43,7 @@ static _Atomic(uint64_t) sAnimationsUntilMs = 0;
 // the wake's transaction commits, before the main run loop sleeps. Only the main thread touches it.
 static uint64_t sMainAnimationsPendingMs = 0;
 static _Atomic(uint64_t) sLastScrollMs = 0;
+static _Atomic(uint64_t) sLastLayoutMs = 0;
 static _Atomic(uint64_t) sLastFrameMs = 0;
 static _Atomic(int) sFramesInProgress = 0;
 // Whether the app ignores touch and key events (`-[UIApplication beginIgnoringInteractionEvents]`, which UIKit also
@@ -61,6 +62,15 @@ static _Atomic(uint64_t) sReadingSinceMs = 0;
 extern void FBIdleSyncStartClient(void);
 // Implemented by the Swift bootstrap: how long from now an animation keeps the process busy.
 extern FBIdleSyncAnimationBusy FBIdleSyncMeasureAnimation(FBIdleSyncAnimation animation);
+// Implemented by the Swift bootstrap: single source of truth for the layout geometry delta threshold.
+extern bool FBIdleSyncLayoutExceedsThreshold(double deltaA, double deltaB);
+// Implemented by the Swift bootstrap: whether a layer geometry change counts as busy, updating its per-layer run.
+extern FBIdleSyncLayoutResult FBIdleSyncEvaluateLayout(
+  double deltaA,
+  double deltaB,
+  uint64_t nowMs,
+  FBIdleSyncLayoutRun previous
+);
 
 static uint64_t FBIdleNowMs(void)
 {
@@ -340,6 +350,89 @@ static void FBIdleObserveScrolling(void)
   }
   sOriginalSetContentOffset = (void *)method_getImplementation(method);
   method_setImplementation(method, (IMP)FBIdleSetContentOffset);
+}
+
+ #pragma mark - Layout geometry
+
+@interface FBIdleLayoutRun : NSObject
+{
+  @public
+  FBIdleSyncLayoutRun _state;
+}
+@end
+
+@implementation FBIdleLayoutRun
+@end
+
+static void (*sOriginalLayerSetPosition)(id, SEL, CGPoint);
+static void (*sOriginalLayerSetBounds)(id, SEL, CGRect);
+static const char FBIdleLayoutRunKey = 0;
+
+static void FBIdleNoteLayoutDelta(CALayer *layer, double deltaA, double deltaB)
+{
+  // Reject non-finite or sub-threshold deltas before walking to the view/window or touching associated objects.
+  if (!FBIdleSyncLayoutExceedsThreshold(deltaA, deltaB)) {
+    return;
+  }
+  id delegate = layer.delegate;
+  if (![delegate isKindOfClass:[UIView class]] || ((UIView *)delegate).window == nil) {
+    return;
+  }
+  uint64_t now = FBIdleNowMs();
+  FBIdleLayoutRun *run = objc_getAssociatedObject(layer, &FBIdleLayoutRunKey);
+  if (run == nil) {
+    run = [[FBIdleLayoutRun alloc] init];
+    objc_setAssociatedObject(layer, &FBIdleLayoutRunKey, run, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [run release];
+  }
+  FBIdleSyncLayoutResult result = FBIdleSyncEvaluateLayout(deltaA, deltaB, now, run->_state);
+  run->_state = result.run;
+  if (result.busy) {
+    atomic_store(&sLastLayoutMs, now);
+  }
+}
+
+static void FBIdleLayerSetPosition(CALayer *layer, SEL selector, CGPoint position)
+{
+  // Return before reading geometry when off the main thread, during a host read, or on a detached layer.
+  if (pthread_main_np() == 0 || atomic_load(&sReadingSinceMs) != 0 || layer.superlayer == nil) {
+    sOriginalLayerSetPosition(layer, selector, position);
+    return;
+  }
+  CGPoint previous = layer.position;
+  sOriginalLayerSetPosition(layer, selector, position);
+  CGPoint updated = layer.position;
+  FBIdleNoteLayoutDelta(layer, updated.x - previous.x, updated.y - previous.y);
+}
+
+static void FBIdleLayerSetBounds(CALayer *layer, SEL selector, CGRect bounds)
+{
+  if (pthread_main_np() == 0 || atomic_load(&sReadingSinceMs) != 0 || layer.superlayer == nil) {
+    sOriginalLayerSetBounds(layer, selector, bounds);
+    return;
+  }
+  CGRect previous = layer.bounds;
+  sOriginalLayerSetBounds(layer, selector, bounds);
+  CGRect updated = layer.bounds;
+  FBIdleNoteLayoutDelta(
+    layer,
+    updated.size.width - previous.size.width,
+    updated.size.height - previous.size.height
+  );
+}
+
+static void FBIdleObserveLayout(void)
+{
+  Method setPos = class_getInstanceMethod([CALayer class], @selector(setPosition:));
+  if (setPos != NULL) {
+    sOriginalLayerSetPosition = (void *)method_getImplementation(setPos);
+    method_setImplementation(setPos, (IMP)FBIdleLayerSetPosition);
+  }
+  Method setBounds = class_getInstanceMethod([CALayer class], @selector(setBounds:));
+  if (setBounds != NULL) {
+    sOriginalLayerSetBounds = (void *)method_getImplementation(setBounds);
+    method_setImplementation(setBounds, (IMP)FBIdleLayerSetBounds);
+  }
 }
 
  #pragma mark - Display links
@@ -719,6 +812,7 @@ FBIdleSyncSample FBIdleSyncSampleNow(void)
   uint64_t lastWorkEnd = atomic_load(&sMainLastWorkEndMs);
   uint64_t animationsUntil = atomic_load(&sAnimationsUntilMs);
   uint64_t lastScroll = atomic_load(&sLastScrollMs);
+  uint64_t lastLayout = atomic_load(&sLastLayoutMs);
   // In progress before the end time: a frame stores its end time before it stops counting as in progress.
   bool frameInProgress = atomic_load(&sFramesInProgress) > 0;
   uint64_t lastFrame = atomic_load(&sLastFrameMs);
@@ -734,12 +828,13 @@ FBIdleSyncSample FBIdleSyncSampleNow(void)
     .displayLinkActive = frameInProgress || lastFrame + FBIdleQuietWindowMs > now,
     .ignoringInteraction = atomic_load(&sIgnoringInteraction) || interactionResumed + FBIdleQuietWindowMs > now,
     .transitioning = MAX(transitionsUntil, transitionEnded) + FBIdleQuietWindowMs > now,
+    .layoutActive = lastLayout + FBIdleQuietWindowMs > now,
     .lastInputAt = atomic_load(&sLastInputMs),
     .at = now,
   };
   sample.idleSince = MAX(
     MAX(MAX(lastWorkEnd, animationsUntil), MAX(lastScroll, interactionResumed)),
-    MAX(lastFrame, MAX(transitionsUntil, transitionEnded))
+    MAX(MAX(lastFrame, lastLayout), MAX(transitionsUntil, transitionEnded))
   )
   + FBIdleQuietWindowMs;
   return sample;
@@ -768,6 +863,7 @@ __attribute__((constructor)) static void FBIdleSyncLoad(void)
   @autoreleasepool {
     FBIdleObserveAnimations();
     FBIdleObserveScrolling();
+    FBIdleObserveLayout();
     FBIdleObserveInput();
     FBIdleObserveDisplayLinks();
     FBIdleObserveTransitions();

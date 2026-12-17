@@ -2,8 +2,9 @@
 
 The `idle` capability reports when a process in the simulator is idle: its main
 run loop has no work to do, no animation is running, nothing is scrolling, no
-display link is delivering frames, no transition is under way and it accepts
-input. It is computed inside the process, from load, by the trackers below.
+display link is delivering frames, no transition is under way, no view in a
+window is moving or resizing and it accepts input. It is computed inside the
+process, from load, by the trackers below.
 
 It is armed by `IDB_IDLE_SYNC=1` in the process's launch environment. Without
 it, nothing in this directory runs. A process launched with `idb launch` gets it
@@ -19,6 +20,7 @@ prefix.
 | Scrolling | `-[UIScrollView setContentOffset:]` changing the offset of a scroll view in a window, which every scroll goes through: drags, deceleration and programmatic scrolls | — |
 | Display links | Each frame delivered by a display link made with `+[CADisplayLink displayLinkWithTarget:selector:]` or `-[UIScreen displayLinkWithTarget:selector:]`, on whatever thread runs it: work done frame by frame from code, such as animations and script runtimes | A link slower than one frame per 50 ms (a timer); one that has delivered frames without a break for longer than 2 s (a loop): a break is the app resuming the paused link (`-[CADisplayLink setPaused:]`), or a gap between frames longer than 100 ms, or 1 s on the main thread, whose stalls the main thread row counts; `CAMetalDisplayLink` |
 | Transitions | A view controller transition: the coordinator a view controller sees in `viewWillAppear:` or `viewWillDisappear:` (presentations and dismissals, sheets included, navigation pushes and pops, interactive ones too), until its completion runs as it finishes or is cancelled. A scene or the app coming to the foreground: `UISceneWillEnterForegroundNotification` or `UIApplicationWillEnterForegroundNotification` until it activates, goes back to the background or disconnects | One unfinished 2 s after it began (a custom transition that never completes, a scene left inactive); a change made without a coordinator (not animated, or by a view controller that does not call `super`) |
+| Layout | `-[CALayer setPosition:]` and `-[CALayer setBounds:]` (size) moving or resizing a `UIView` attached to a window by more than 0.5 pt on the main thread: frame-by-frame slides and incremental layout commits that do not add a `CAAnimation` or use a tracked `CADisplayLink` | Sub-0.5 pt changes; scroll offset changes (`bounds.origin`, counted by Scrolling); off-window or off-main-thread layers; work during a host accessibility read; changes to a layer that run without a 1.5 s break for longer than 2 s (tickers, progress loops), capped per layer so one looping view does not mask another view's slide |
 | Ignored input | `-[UIApplication isIgnoringInteractionEvents]`, read on the main thread as each run loop wake begins and ends: the app drops touches and key presses while it holds (`beginIgnoringInteractionEvents`, and UIKit during some transitions) | — |
 
 A host that reads the UI through the accessibility label of one of the app's
@@ -46,8 +48,8 @@ changes, with the state as the response's `payload`:
 `idleSince` is the wall-clock time in milliseconds, which a simulator process
 shares with its host, when the current idle period began; it is absent while
 the process is busy. `reasons` names what keeps it busy (`main`, `animation`,
-`scroll`, `interaction`, `displayLink`, `transition`), and a host skips a reason
-it does not know, while still treating the process as busy.
+`scroll`, `interaction`, `displayLink`, `transition`, `layout`), and a host
+skips a reason it does not know, while still treating the process as busy.
 `lastInputAt` is when the process last finished handling the end of a touch
 sequence or a key press (`-[UIApplication sendEvent:]` with every touch or press
 ended or cancelled), absent until it has handled one; it does not
