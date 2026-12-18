@@ -5,7 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from types import ModuleType
 from unittest import mock
 
@@ -230,7 +230,7 @@ class LogCallCancellationTest(TestCase):
         waiting = asyncio.Event()
 
         @log_call(name="stream")
-        async def stream() -> AsyncIterator[int]:
+        async def stream() -> AsyncGenerator[int, None]:
             yield 1
             waiting.set()
             await asyncio.Event().wait()
