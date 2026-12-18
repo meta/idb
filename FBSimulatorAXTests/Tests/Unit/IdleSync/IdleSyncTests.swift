@@ -39,6 +39,16 @@ struct IdleSyncQuiescenceTrackerTests {
         == [.state(.busy([.interactionEnabled]), pid: 7)])
   }
 
+  @Test("Display links, transitions and layout each map to their own quiescence signal")
+  func displayLinkTransitionAndLayout() {
+    var tracker = IdleSyncQuiescenceTracker(pid: 7, quietWindowMs: 0, openedAt: 0)
+    #expect(
+      tracker.receive(
+        IdleSyncState(idleSince: nil, reasons: ["displayLink", "transition", "layout"]), now: 1
+      ).events
+        == [.state(.busy([.displayLinkIdle, .transitionsInactive, .layoutIdle]), pid: 7)])
+  }
+
   @Test("With no quiet window, idle is quiet at once, and a repeated state is not reported again")
   func idleIsQuiet() {
     var tracker = IdleSyncQuiescenceTracker(pid: 7, quietWindowMs: 0, openedAt: 0)

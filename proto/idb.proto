@@ -844,6 +844,14 @@ message AccessibilityQuiescenceResponse {
     SCROLL_IDLE = 3;
     // The app accepts touches and key presses. SHIMULATOR backend only.
     INTERACTION_ENABLED = 4;
+    // No tracked display link is delivering frames. SHIMULATOR backend only.
+    DISPLAY_LINK_IDLE = 5;
+    // No view controller transition or foreground activation is in progress.
+    // SHIMULATOR backend only.
+    TRANSITIONS_INACTIVE = 6;
+    // No view in a window is moving or resizing on the main thread. SHIMULATOR
+    // backend only.
+    LAYOUT_IDLE = 7;
   }
   // Sent once the state is known and then on every change.
   message StateChanged {

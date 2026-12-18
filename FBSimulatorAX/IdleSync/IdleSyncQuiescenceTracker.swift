@@ -73,6 +73,9 @@ extension QuiescenceSignal {
     case IdleSyncReason.animation.rawValue: self = .animationsInactive
     case IdleSyncReason.scroll.rawValue: self = .scrollIdle
     case IdleSyncReason.interaction.rawValue: self = .interactionEnabled
+    case IdleSyncReason.displayLink.rawValue: self = .displayLinkIdle
+    case IdleSyncReason.transition.rawValue: self = .transitionsInactive
+    case IdleSyncReason.layout.rawValue: self = .layoutIdle
     default: return nil
     }
   }

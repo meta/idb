@@ -19,6 +19,12 @@ public enum QuiescenceSignal: String, Sendable, Hashable, CaseIterable {
   /// The application accepts touches and key presses; one that ignores them drops input. Reported only by the
   /// Shimulator backend.
   case interactionEnabled = "interaction_enabled"
+  /// No tracked display link is delivering frames. Reported only by the Shimulator backend.
+  case displayLinkIdle = "display_link_idle"
+  /// No view controller transition or foreground activation is in progress. Reported only by the Shimulator backend.
+  case transitionsInactive = "transitions_inactive"
+  /// No view in a window is moving or resizing on the main thread. Reported only by the Shimulator backend.
+  case layoutIdle = "layout_idle"
 }
 
 public enum QuiescenceState: Sendable, Equatable {

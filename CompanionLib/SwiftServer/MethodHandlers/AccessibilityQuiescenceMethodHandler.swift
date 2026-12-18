@@ -196,6 +196,9 @@ struct AccessibilityQuiescenceMethodHandler {
     case .animationsInactive: .animationsInactive
     case .scrollIdle: .scrollIdle
     case .interactionEnabled: .interactionEnabled
+    case .displayLinkIdle: .displayLinkIdle
+    case .transitionsInactive: .transitionsInactive
+    case .layoutIdle: .layoutIdle
     }
   }
 }
