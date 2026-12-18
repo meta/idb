@@ -253,9 +253,7 @@ class Companion(CompanionBase):
         arguments = [f"--{command}", udid]
         if extra_arguments is not None:
             arguments.extend(extra_arguments)
-        return await self._run_companion_command(
-            arguments=[f"--{command}", udid], timeout=timeout
-        )
+        return await self._run_companion_command(arguments=arguments, timeout=timeout)
 
     def _log_file_path(self, target_udid: str) -> str:
         os.makedirs(name=IDB_LOGS_PATH, exist_ok=True)
