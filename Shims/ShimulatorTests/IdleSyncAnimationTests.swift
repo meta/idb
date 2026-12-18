@@ -107,4 +107,37 @@ struct IdleSyncAnimationTests {
     // A slowed layer stretches a short animation past the cap.
     #expect(timing(duration: 0.4, layerSpeed: 0.1).busySeconds == nil)
   }
+
+  @Test("Finite animations added on a paused layer are watched for resume, while unpaused, scrubbed, or looping ones are not")
+  func watchForResume() throws {
+    // Paused layer (`layerSpeed == 0`): not busy while paused, but watched until resumed.
+    let paused = timing(duration: 0.5, layerSpeed: 0)
+    #expect(paused.busySeconds == nil)
+    #expect(paused.watchForResume)
+
+    // Once resumed with committed beginTime and layerTime, the remaining time is tracked accurately.
+    let resumed = timing(duration: 0.5, beginTime: 10058.492, layerTime: 10058.498, layerSpeed: 1)
+    #expect(try busy(resumed, 0.494))
+    #expect(!resumed.watchForResume)
+
+    // Negative controls: unpaused layers, speed == 0 (scrubbed) animations, and infinite loops are not watched.
+    #expect(!timing(duration: 0.5, layerSpeed: 1).watchForResume)
+    #expect(!timing(duration: 0.5, speed: 0, layerSpeed: 0).watchForResume)
+    #expect(!timing(duration: 0.5, repeatCount: .infinity, layerSpeed: 0).watchForResume)
+    #expect(!timing(duration: 0.5, repeatCount: Double(Float.greatestFiniteMagnitude), layerSpeed: 0).watchForResume)
+    #expect(!timing(duration: 0.5, repeatDuration: .infinity, layerSpeed: 0).watchForResume)
+    #expect(!timing(duration: .infinity, layerSpeed: 0).watchForResume)
+    #expect(!timing(duration: .nan, layerSpeed: 0).watchForResume)
+
+    // Already-finished animation (`removedOnCompletion = NO`) stays untracked both before pause and after resume.
+    let expiredOnResume = timing(duration: 0.2, beginTime: 100.0, layerTime: 101.0, layerSpeed: 1)
+    #expect(expiredOnResume.busySeconds == nil)
+    #expect(!expiredOnResume.watchForResume)
+
+    // Mid-flight pause/resume preserves remaining time, including reversed speed, autoreversing, and transaction default.
+    #expect(timing(duration: 0, layerSpeed: 0, transactionDuration: 0.3).watchForResume)
+    #expect(timing(duration: 0.5, speed: -1, layerSpeed: 0).watchForResume)
+    #expect(timing(duration: 0.4, autoreverses: true, layerSpeed: 0).watchForResume)
+    #expect(try busy(timing(duration: 0.9, beginTime: 100.0, layerTime: 100.4, layerSpeed: 1), 0.5))
+  }
 }

@@ -84,7 +84,20 @@ public struct IdleSyncAnimation {
   /// time, which the commit does not move.
   public var busyFromCommit: Bool { busy?.fromCommit ?? false }
 
-  private var busy: (seconds: Double, fromCommit: Bool)? {
+  /// Whether this animation was added on a paused layer (`layerSpeed == 0`) and could keep the process busy once the
+  /// layer resumes. Infinite loops and `speed == 0` animations are excluded up front.
+  public var watchForResume: Bool {
+    guard layerSpeed == 0, speed != 0, speed.isFinite, duration.isFinite else {
+      return false
+    }
+    guard repeatCount.isFinite, repeatCount < Double(Float.greatestFiniteMagnitude), repeatDuration.isFinite else {
+      return false
+    }
+    let total = totalDuration
+    return total.isFinite && total < Double(Float.greatestFiniteMagnitude)
+  }
+
+  private var totalDuration: Double {
     var cycle = duration > 0 ? duration : transactionDuration
     if cycle <= 0 {
       cycle = 0.25
@@ -98,6 +111,11 @@ public struct IdleSyncAnimation {
     if autoreverses {
       total *= 2
     }
+    return total
+  }
+
+  private var busy: (seconds: Double, fromCommit: Bool)? {
+    let total = totalDuration
     // A negative speed plays backwards, which takes as long.
     let clockSpeed = abs(layerSpeed)
     guard clockSpeed > 0, speed != 0 else {

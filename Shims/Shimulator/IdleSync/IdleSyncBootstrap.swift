@@ -42,7 +42,10 @@ func FBIdleSyncMeasureAnimation(_ animation: FBIdleSyncAnimation) -> FBIdleSyncA
     beginTimeIsRelative: animation.beginTimeIsRelative, beginTimeModeKnown: animation.beginTimeModeKnown,
     layerTime: animation.layerTime,
     layerSpeed: animation.layerSpeed, transactionDuration: animation.transactionDuration)
-  return FBIdleSyncAnimationBusy(seconds: timing.busySeconds ?? -1, fromCommit: timing.busyFromCommit)
+  return FBIdleSyncAnimationBusy(
+    seconds: timing.busySeconds ?? -1,
+    fromCommit: timing.busyFromCommit,
+    watchForResume: timing.watchForResume)
 }
 
 /// Called by the layout geometry tracker before checking `layer.delegate` or associated objects.

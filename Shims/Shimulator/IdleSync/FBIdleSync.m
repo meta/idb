@@ -14,6 +14,7 @@
 #if TARGET_OS_IPHONE
 
  #import <objc/runtime.h>
+ #import <os/lock.h>
  #import <pthread.h>
  #import <stdatomic.h>
  #import <sys/time.h>
@@ -102,6 +103,9 @@ static void FBIdleNoteInteraction(uint64_t now)
   }
 }
 
+static void FBIdleDrainResumedLayers(uint64_t now);
+static void FBIdleFlushMainRecentPending(uint64_t now);
+
 static void FBIdleObserveMainRunLoop(void)
 {
   CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
@@ -121,9 +125,11 @@ static void FBIdleObserveMainRunLoop(void)
       } else {
         FBIdleNoteInteraction(now);
         // Core Animation has committed the wake's transaction by now: this observer runs after its own.
+        FBIdleDrainResumedLayers(now);
         if (sMainAnimationsPendingMs != 0) {
           FBIdleStoreLatest(&sAnimationsUntilMs, now + sMainAnimationsPendingMs);
           sMainAnimationsPendingMs = 0;
+          FBIdleFlushMainRecentPending(now);
         }
         // A wall clock that stepped back reads as no work, rather than as work that never ends.
         uint64_t wakeAt = atomic_load(&sMainWakeAtMs);
@@ -144,6 +150,110 @@ static void FBIdleObserveMainRunLoop(void)
  #pragma mark - Core Animation
 
 static void (*sOriginalAddAnimation)(id, SEL, CAAnimation *, NSString *);
+static void (*sOriginalLayerSetSpeed)(id, SEL, float);
+
+// Per-paused-ancestor watch list attached to a paused layer (`speed == 0`) via associated object. Isolating watches
+// per paused ancestor prevents an unrelated paused/scrubbed subtree from crowding out a transition's window layer, and
+// keeping pending drains in a separate weak table prevents new paused adds from evicting resumed layers before drain.
+@interface FBIdlePausedWatchList : NSObject
+{
+  @public
+  NSHashTable<CALayer *> *_layers;
+}
+@end
+
+@implementation FBIdlePausedWatchList
+
+- (instancetype)init
+{
+  if (self = [super init]) {
+    _layers = [[NSHashTable alloc]
+               initWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+               capacity:4];
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  [_layers release];
+  [super dealloc];
+}
+
+@end
+
+static const char FBIdlePausedWatchKey = 0;
+static const NSUInteger FBIdleMaxWatchedPerAncestor = 256;
+static const NSUInteger FBIdleMaxPendingDrain = 1024;
+static os_unfair_lock sPausedLayersLock = OS_UNFAIR_LOCK_INIT;
+static NSHashTable<CALayer *> *sPendingDrainLayers;
+static _Atomic(bool) sHasPendingDrain = false;
+
+// Main-thread-only lock-free ring of recently tracked animated layers (deduplicated per layer) and their deadlines, so
+// pausing an ancestor layer (`setSpeed: !=0 -> 0`) on the main thread can promote still-live main-thread descendant
+// animations without locking on normal unpaused `addAnimation:forKey:` calls or walking the layer tree.
+static const NSUInteger FBIdleMainRecentLayersCap = 64;
+static NSPointerArray *sMainRecentLayers;
+// Raw pointer tags for allocation-free lookup; never dereferenced — every tag hit is verified against the weak slot.
+static uintptr_t sMainRecentPtrs[FBIdleMainRecentLayersCap];
+static uint64_t sMainRecentUntilMs[FBIdleMainRecentLayersCap];
+static uint64_t sMainRecentPendingMs[FBIdleMainRecentLayersCap];
+static uint64_t sMainRecentSeq[FBIdleMainRecentLayersCap];
+static uint64_t sMainRecentNextSeq = 1;
+
+static void FBIdleRecordMainRecentLayer(CALayer *layer, uint64_t now, uint64_t untilMs, uint64_t pendingMs)
+{
+  if (sMainRecentLayers == nil) {
+    return;
+  }
+  uintptr_t ptr = (uintptr_t)(void *)layer;
+  NSUInteger expiredSlot = NSNotFound;
+  NSUInteger oldestSlot = 0;
+  uint64_t oldestSeq = UINT64_MAX;
+  for (NSUInteger i = 0; i < FBIdleMainRecentLayersCap; i++) {
+    if (sMainRecentPtrs[i] == ptr) {
+      bool sameLayer = false;
+      @autoreleasepool {
+        sameLayer = [sMainRecentLayers pointerAtIndex:i] == (void *)layer;
+      }
+      if (sameLayer) {
+        sMainRecentUntilMs[i] = MAX(sMainRecentUntilMs[i], untilMs);
+        sMainRecentPendingMs[i] = MAX(sMainRecentPendingMs[i], pendingMs);
+      } else {
+        // Prior layer at this address deallocated and a new layer reused it: reset deadlines rather than merging.
+        [sMainRecentLayers replacePointerAtIndex:i withPointer:(void *)layer];
+        sMainRecentUntilMs[i] = untilMs;
+        sMainRecentPendingMs[i] = pendingMs;
+      }
+      sMainRecentSeq[i] = sMainRecentNextSeq++;
+      return;
+    }
+    if (expiredSlot == NSNotFound && sMainRecentPendingMs[i] == 0 && sMainRecentUntilMs[i] <= now) {
+      expiredSlot = i;
+    }
+    if (sMainRecentSeq[i] < oldestSeq) {
+      oldestSeq = sMainRecentSeq[i];
+      oldestSlot = i;
+    }
+  }
+  NSUInteger slot = (expiredSlot != NSNotFound) ? expiredSlot : oldestSlot;
+  [sMainRecentLayers replacePointerAtIndex:slot withPointer:(void *)layer];
+  sMainRecentPtrs[slot] = ptr;
+  sMainRecentUntilMs[slot] = untilMs;
+  sMainRecentPendingMs[slot] = pendingMs;
+  sMainRecentSeq[slot] = sMainRecentNextSeq++;
+}
+
+static void FBIdleFlushMainRecentPending(uint64_t now)
+{
+  for (NSUInteger i = 0; i < FBIdleMainRecentLayersCap; i++) {
+    uint64_t pending = sMainRecentPendingMs[i];
+    if (pending != 0) {
+      sMainRecentUntilMs[i] = MAX(sMainRecentUntilMs[i], now + pending);
+      sMainRecentPendingMs[i] = 0;
+    }
+  }
+}
 
 // Core Animation's private `beginTimeMode`: "relative" counts `beginTime` from when the transaction commits, which is
 // how UIKit adds an animation with a delay.
@@ -164,6 +274,75 @@ static double FBIdleEffectiveSpeed(CALayer *layer)
   return speed;
 }
 
+// The innermost ancestor (or `layer` itself) whose `speed == 0`, or `nil` when unpaused.
+static CALayer *FBIdleFirstPausedAncestor(CALayer *layer)
+{
+  for (CALayer *ancestor = layer; ancestor != nil; ancestor = ancestor.superlayer) {
+    if (ancestor.speed == 0) {
+      return ancestor;
+    }
+  }
+  return nil;
+}
+
+static void FBIdleWakeMainForDrain(void)
+{
+  if (pthread_main_np() == 0) {
+    dispatch_async(dispatch_get_main_queue(), ^{});
+  }
+}
+
+static void FBIdleEnqueuePendingDrainLayer(CALayer *layer)
+{
+  os_unfair_lock_lock(&sPausedLayersLock);
+  if (sPendingDrainLayers != nil && sPendingDrainLayers.count < FBIdleMaxPendingDrain) {
+    [sPendingDrainLayers addObject:layer];
+    atomic_store(&sHasPendingDrain, true);
+  }
+  os_unfair_lock_unlock(&sPausedLayersLock);
+  FBIdleWakeMainForDrain();
+}
+
+static void FBIdleWatchLayerOnAncestor(CALayer *layer, CALayer *ancestor)
+{
+  if (ancestor == nil) {
+    return;
+  }
+  FBIdlePausedWatchList *list = objc_getAssociatedObject(ancestor, &FBIdlePausedWatchKey);
+  FBIdlePausedWatchList *created = nil;
+  if (list == nil) {
+    created = [[FBIdlePausedWatchList alloc] init];
+  }
+  // Pool outside the lock so any autoreleased `allObjects` during dead-slot compaction drains after unlock.
+  @autoreleasepool {
+    os_unfair_lock_lock(&sPausedLayersLock);
+    list = objc_getAssociatedObject(ancestor, &FBIdlePausedWatchKey);
+    if (list == nil && created != nil) {
+      objc_setAssociatedObject(ancestor, &FBIdlePausedWatchKey, created, OBJC_ASSOCIATION_RETAIN);
+      list = created;
+    }
+    if (list != nil) {
+      if (list->_layers.count >= FBIdleMaxWatchedPerAncestor && ![list->_layers containsObject:layer]) {
+        // Reclaim zeroed weak slots before enforcing the per-ancestor bound.
+        NSArray<CALayer *> *live = list->_layers.allObjects;
+        [list->_layers removeAllObjects];
+        for (CALayer *candidate in live) {
+          [list->_layers addObject:candidate];
+        }
+      }
+      if (list->_layers.count < FBIdleMaxWatchedPerAncestor || [list->_layers containsObject:layer]) {
+        [list->_layers addObject:layer];
+      }
+    }
+    os_unfair_lock_unlock(&sPausedLayersLock);
+  }
+  [created release];
+  // Re-check outside the lock so a concurrent resume of `ancestor` that ran before `layer` was attached still drains.
+  if (ancestor.speed != 0) {
+    FBIdleEnqueuePendingDrainLayer(layer);
+  }
+}
+
 // Whether `animation`'s begin time counts from when the transaction commits; `nil` when the runtime does not say. The
 // getter is private, so a runtime where it raises reads as one that does not say, rather than crashing the app.
 static NSNumber *FBIdleBeginTimeIsRelative(CAAnimation *animation)
@@ -179,12 +358,8 @@ static NSNumber *FBIdleBeginTimeIsRelative(CAAnimation *animation)
   }
 }
 
-static void FBIdleAddAnimation(CALayer *layer, SEL selector, CAAnimation *animation, NSString *key)
+static FBIdleSyncAnimationBusy FBIdleMeasureLayerAnimation(CALayer *layer, CAAnimation *animation)
 {
-  sOriginalAddAnimation(layer, selector, animation, key);
-  if (animation == nil) {
-    return;
-  }
   double beginTime = animation.beginTime;
   NSNumber *mode = beginTime != 0 ? FBIdleBeginTimeIsRelative(animation) : @NO;
   BOOL relative = mode.boolValue;
@@ -202,20 +377,186 @@ static void FBIdleAddAnimation(CALayer *layer, SEL selector, CAAnimation *animat
     .layerSpeed = FBIdleEffectiveSpeed(layer),
     .transactionDuration = animation.duration > 0 ? 0 : [CATransaction animationDuration],
   };
-  FBIdleSyncAnimationBusy busy = FBIdleSyncMeasureAnimation(timing);
+  return FBIdleSyncMeasureAnimation(timing);
+}
+
+static void FBIdleRecordAnimation(CALayer *layer,
+                                  CAAnimation *animation,
+                                  uint64_t now,
+                                  bool allowWatchPaused,
+                                  bool recordMainRecent
+)
+{
+  if (animation == nil) {
+    return;
+  }
+  FBIdleSyncAnimationBusy busy = FBIdleMeasureLayerAnimation(layer, animation);
   if (busy.seconds < 0) {
+    if (allowWatchPaused && busy.watchForResume) {
+      CALayer *pausedAncestor = FBIdleFirstPausedAncestor(layer);
+      if (pausedAncestor != nil) {
+        FBIdleWatchLayerOnAncestor(layer, pausedAncestor);
+      } else {
+        // Resumed concurrently between measuring `layerSpeed == 0` and walking ancestors.
+        FBIdleEnqueuePendingDrainLayer(layer);
+      }
+    }
     return;
   }
   uint64_t milliseconds = (uint64_t)(busy.seconds * 1000);
-  FBIdleStoreLatest(&sAnimationsUntilMs, FBIdleNowMs() + milliseconds);
-  // Its time may start when the transaction commits, which on the main thread can be well after it is added.
-  if (busy.fromCommit && pthread_main_np() != 0) {
-    sMainAnimationsPendingMs = MAX(sMainAnimationsPendingMs, milliseconds);
+  uint64_t untilMs = now + milliseconds;
+  FBIdleStoreLatest(&sAnimationsUntilMs, untilMs);
+  if (pthread_main_np() != 0) {
+    // Its time may start when the transaction commits, which on the main thread can be well after it is added.
+    if (busy.fromCommit) {
+      sMainAnimationsPendingMs = MAX(sMainAnimationsPendingMs, milliseconds);
+    }
+    if (recordMainRecent) {
+      FBIdleRecordMainRecentLayer(layer, now, untilMs, busy.fromCommit ? milliseconds : 0);
+    }
+  }
+}
+
+static void FBIdleAddAnimation(CALayer *layer, SEL selector, CAAnimation *animation, NSString *key)
+{
+  sOriginalAddAnimation(layer, selector, animation, key);
+  if (animation == nil) {
+    return;
+  }
+  // Core Animation does not expose nil-keyed animations via `layer.animationKeys`, so only keyed animations can be
+  // re-measured on resume.
+  bool keyed = key != nil;
+  FBIdleRecordAnimation(layer, animation, FBIdleNowMs(), keyed, keyed);
+}
+
+static void FBIdleLayerSetSpeed(CALayer *layer, SEL selector, float speed)
+{
+  float previous = layer.speed;
+  bool watchOnPause = false;
+  if (previous != 0 && speed == 0) {
+    @autoreleasepool {
+      for (NSString *key in layer.animationKeys) {
+        CAAnimation *animation = [layer animationForKey:key];
+        if (animation != nil && FBIdleMeasureLayerAnimation(layer, animation).seconds >= 0) {
+          watchOnPause = true;
+          break;
+        }
+      }
+    }
+  }
+  sOriginalLayerSetSpeed(layer, selector, speed);
+  float updated = layer.speed;
+  if (previous == 0 && updated != 0) {
+    FBIdlePausedWatchList *list = objc_getAssociatedObject(layer, &FBIdlePausedWatchKey);
+    if (list != nil) {
+      bool moved = false;
+      @autoreleasepool {
+        os_unfair_lock_lock(&sPausedLayersLock);
+        if (sPendingDrainLayers != nil && list->_layers.count > 0) {
+          for (CALayer *watched in list->_layers.allObjects) {
+            if (sPendingDrainLayers.count < FBIdleMaxPendingDrain) {
+              [sPendingDrainLayers addObject:watched];
+            }
+          }
+          [list->_layers removeAllObjects];
+          atomic_store(&sHasPendingDrain, sPendingDrainLayers.count > 0);
+          moved = true;
+        }
+        os_unfair_lock_unlock(&sPausedLayersLock);
+      }
+      if (moved) {
+        FBIdleWakeMainForDrain();
+      }
+    }
+  } else if (previous != 0 && updated == 0) {
+    if (watchOnPause) {
+      FBIdleWatchLayerOnAncestor(layer, layer);
+    }
+    // Promote any recently tracked main-thread descendant whose innermost paused ancestor is now `layer`.
+    if (pthread_main_np() != 0 && sMainRecentLayers != nil) {
+      uint64_t now = FBIdleNowMs();
+      @autoreleasepool {
+        for (NSUInteger i = 0; i < FBIdleMainRecentLayersCap; i++) {
+          if (sMainRecentPendingMs[i] == 0 && sMainRecentUntilMs[i] <= now) {
+            continue;
+          }
+          CALayer *candidate = (CALayer *)[sMainRecentLayers pointerAtIndex:i];
+          if (candidate == nil) {
+            sMainRecentPtrs[i] = 0;
+            sMainRecentUntilMs[i] = 0;
+            sMainRecentPendingMs[i] = 0;
+            sMainRecentSeq[i] = 0;
+            continue;
+          }
+          if (candidate != layer && candidate.animationKeys.count > 0) {
+            CALayer *pausedAncestor = FBIdleFirstPausedAncestor(candidate);
+            if (pausedAncestor != nil) {
+              FBIdleWatchLayerOnAncestor(candidate, pausedAncestor);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+static const uint8_t FBIdleMaxMainDrainWakeRetries = 2;
+static uint8_t sMainDrainWakeRetries = 0;
+
+// Re-measures animations on watched layers whose paused ancestor resumed, after Core Animation commits and any paired
+// `timeOffset`/`beginTime` resume adjustment has finished. Runs on the main thread at `kCFRunLoopBeforeWaiting`.
+static void FBIdleDrainResumedLayers(uint64_t now)
+{
+  if (!atomic_load(&sHasPendingDrain)) {
+    sMainDrainWakeRetries = 0;
+    return;
+  }
+  @autoreleasepool {
+    for (int pass = 0; pass < 2 && atomic_load(&sHasPendingDrain); pass++) {
+      NSHashTable<CALayer *> *fresh =
+      [[NSHashTable alloc] initWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                  capacity:8];
+      os_unfair_lock_lock(&sPausedLayersLock);
+      NSHashTable<CALayer *> *drained = sPendingDrainLayers;
+      sPendingDrainLayers = fresh;
+      atomic_store(&sHasPendingDrain, false);
+      os_unfair_lock_unlock(&sPausedLayersLock);
+
+      for (CALayer *layer in drained.allObjects) {
+        NSArray<NSString *> *keys = layer.animationKeys;
+        if (keys.count == 0) {
+          continue;
+        }
+        CALayer *stillPaused = FBIdleFirstPausedAncestor(layer);
+        if (stillPaused != nil) {
+          // Still paused by an outer ancestor or re-paused in the same wake: re-attach to the active paused ancestor.
+          FBIdleWatchLayerOnAncestor(layer, stillPaused);
+          continue;
+        }
+        for (NSString *key in keys) {
+          FBIdleRecordAnimation(layer, [layer animationForKey:key], now, false, true);
+        }
+      }
+      [drained release];
+    }
+  }
+  if (!atomic_load(&sHasPendingDrain)) {
+    sMainDrainWakeRetries = 0;
+  } else if (sMainDrainWakeRetries < FBIdleMaxMainDrainWakeRetries) {
+    // A concurrent resume re-enqueued on the final pass; schedule a bounded follow-up wake without busy-spinning.
+    sMainDrainWakeRetries++;
+    dispatch_async(dispatch_get_main_queue(), ^{});
   }
 }
 
 static void FBIdleObserveAnimations(void)
 {
+  sPendingDrainLayers =
+  [[NSHashTable alloc] initWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                              capacity:8];
+  sMainRecentLayers = [[NSPointerArray alloc]
+                       initWithOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
+  sMainRecentLayers.count = FBIdleMainRecentLayersCap;
   Method method = class_getInstanceMethod([CALayer class], @selector(addAnimation:forKey:));
   // Set before the swap, so a call that races it never reaches an unset original or an unread mode.
   Method mode = class_getInstanceMethod([CAAnimation class], @selector(beginTimeMode));
@@ -224,6 +565,12 @@ static void FBIdleObserveAnimations(void)
   free(modeType);
   sOriginalAddAnimation = (void *)method_getImplementation(method);
   method_setImplementation(method, (IMP)FBIdleAddAnimation);
+
+  Method setSpeed = class_getInstanceMethod([CALayer class], @selector(setSpeed:));
+  if (setSpeed != NULL) {
+    sOriginalLayerSetSpeed = (void *)method_getImplementation(setSpeed);
+    method_setImplementation(setSpeed, (IMP)FBIdleLayerSetSpeed);
+  }
 }
 
  #pragma mark - Host reads

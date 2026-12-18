@@ -64,10 +64,11 @@ typedef struct {
 } FBIdleSyncAnimation;
 
 // What `FBIdleSyncMeasureAnimation` answers: `IdleSyncAnimation.busySeconds`, negative when it is not tracked,
-// and `busyFromCommit`.
+// `busyFromCommit`, and whether the layer should be watched until it resumes from `layerSpeed == 0`.
 typedef struct {
   double seconds;
   bool fromCommit;
+  bool watchForResume;
 } FBIdleSyncAnimationBusy;
 
 // Per-layer layout burst state passed to and returned from `FBIdleSyncEvaluateLayout`.
