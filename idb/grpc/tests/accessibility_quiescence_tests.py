@@ -71,6 +71,9 @@ class AccessibilityQuiescenceTests(TestCase):
                     busy_signals=[
                         Response.SCROLL_IDLE,
                         Response.INTERACTION_ENABLED,
+                        Response.DISPLAY_LINK_IDLE,
+                        Response.TRANSITIONS_INACTIVE,
+                        Response.LAYOUT_IDLE,
                     ],
                 ),
             ),
@@ -93,7 +96,13 @@ class AccessibilityQuiescenceTests(TestCase):
                 QuiescenceStateChanged(
                     pid=42,
                     state=QuiescenceState.BUSY,
-                    busy_signals=("scroll_idle", "interaction_enabled"),
+                    busy_signals=(
+                        "scroll_idle",
+                        "interaction_enabled",
+                        "display_link_idle",
+                        "transitions_inactive",
+                        "layout_idle",
+                    ),
                 ),
                 QuiescenceTouchesCompleted(pid=42),
                 QuiescenceStateChanged(pid=42, state=QuiescenceState.SETTLING),

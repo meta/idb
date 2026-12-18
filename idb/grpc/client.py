@@ -293,6 +293,9 @@ _QUIESCENCE_SIGNALS: dict[int, str] = {
     AccessibilityQuiescenceResponse.ANIMATIONS_INACTIVE: "animations_inactive",
     AccessibilityQuiescenceResponse.SCROLL_IDLE: "scroll_idle",
     AccessibilityQuiescenceResponse.INTERACTION_ENABLED: "interaction_enabled",
+    AccessibilityQuiescenceResponse.DISPLAY_LINK_IDLE: "display_link_idle",
+    AccessibilityQuiescenceResponse.TRANSITIONS_INACTIVE: "transitions_inactive",
+    AccessibilityQuiescenceResponse.LAYOUT_IDLE: "layout_idle",
 }
 
 
