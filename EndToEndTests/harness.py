@@ -909,8 +909,6 @@ def _protect_synthetic_package(
         for name in (
             "idb",
             "idb-python",
-            "idb-router-engine",
-            "idb-router-guard",
             "idb-rust",
         ):
             child = package / name
