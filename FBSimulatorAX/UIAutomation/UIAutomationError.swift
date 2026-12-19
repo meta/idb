@@ -60,6 +60,16 @@ public enum UIAutomationError: LocalizedError, CustomStringConvertible, Sendable
   /// A `tap` asserted the element's value for `key` (via `TapOptions.assertion`) before tapping, but
   /// the element's actual value did not match.
   case valueMismatch(backend: UIAutomationBackend, key: String, expected: String, actual: String)
+  /// More than one framed element in the winning match tier satisfied both the marker and the
+  /// caller's assertion, so no unique target could be chosen.
+  case elementAmbiguous(
+    backend: UIAutomationBackend,
+    key: String,
+    value: String,
+    expectedKey: String,
+    expectedValue: String,
+    count: Int
+  )
   /// A write resolved its target by reading a tree and then acted on the point that element occupied,
   /// and by the time it landed the element there was no longer the one the query named. Distinct from
   /// `elementNotFound`, which is a marker that matched nothing at all: this one matched, and then the
@@ -106,6 +116,8 @@ public enum UIAutomationError: LocalizedError, CustomStringConvertible, Sendable
       return Self.naming(pid, bundleID).map { "\(message). \($0)." } ?? message
     case let .valueMismatch(backend, key, expected, actual):
       return "\(backend.displayName) expected \(key) to equal \"\(expected)\" before tapping, but it was \"\(actual)\""
+    case let .elementAmbiguous(backend, key, value, expectedKey, expectedValue, count):
+      return "\(backend.displayName) found \(count) elements whose \(key) matches \"\(value)\" with \(expectedKey) equal to \"\(expectedValue)\"; the target is ambiguous"
     case let .elementMoved(backend, key, value):
       return "\(backend.displayName) found an element whose \(key) contains \"\(value)\", but it moved before the write, so nothing was written"
     case let .writeUnconfirmed(_, _, underlying):

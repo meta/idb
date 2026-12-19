@@ -52,18 +52,35 @@ public struct BridgeAXWriteRequest: Codable, Sendable, Equatable {
   public let y: Double
   public let pid: Int32?
   public let assertion: BridgeAXWriteAssertion?
+  /// A second attribute the hit element must still match alongside `assertion`, omitted when nil.
+  public let extraAssertion: BridgeAXWriteAssertion?
   public var displayID: UInt32?
   /// Attributes the guest fetches for the hit element beyond its default list, so an assertion can name one.
   public let attributes: [String]?
 
-  public init(kind: Kind, x: Double, y: Double, pid: Int32?, assertion: BridgeAXWriteAssertion?, displayID: UInt32? = nil, attributes: [String]? = nil) {
+  public init(
+    kind: Kind,
+    x: Double,
+    y: Double,
+    pid: Int32?,
+    assertion: BridgeAXWriteAssertion?,
+    displayID: UInt32? = nil,
+    attributes: [String]? = nil,
+    extraAssertion: BridgeAXWriteAssertion? = nil
+  ) {
     self.kind = kind
     self.x = x
     self.y = y
     self.pid = pid
     self.assertion = assertion
+    self.extraAssertion = extraAssertion
     self.displayID = displayID
     self.attributes = attributes
+  }
+
+  /// Every assertion the guest checks before writing, in order.
+  public var allAssertions: [BridgeAXWriteAssertion] {
+    [assertion, extraAssertion].compactMap { $0 }
   }
 
   /// Whether sending this write twice leaves the same state as sending it once.
