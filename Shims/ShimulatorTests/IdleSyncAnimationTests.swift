@@ -141,3 +141,86 @@ struct IdleSyncAnimationTests {
     #expect(try busy(timing(duration: 0.9, beginTime: 100.0, layerTime: 100.4, layerSpeed: 1), 0.5))
   }
 }
+
+@Suite("Idle sync property animator tracking")
+struct IdleSyncPropertyAnimatorTests {
+  @Test("Running finite property animators and short delayed starts count as transitions")
+  func runningAndDelayed() {
+    #expect(IdleSyncPropertyAnimator.shouldTrack(duration: 0.3, isActive: true, isRunning: true))
+    #expect(IdleSyncPropertyAnimator.shouldTrack(duration: 2.0, isActive: true, isRunning: true))
+    // `startAnimationAfterDelay:` is active before the delay fires.
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, delay: 0.25, isActive: true, isRunning: false))
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.5, delay: 1.5, isActive: true, isRunning: false))
+  }
+
+  @Test("Paused, scrubbed, stopped, infinite, or over-cap property animators are ignored")
+  func negativeControls() {
+    // Scrubbed or paused interactive animator (`isRunning == false` with zero delay).
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, fractionComplete: 0.4, isActive: true, isRunning: false))
+    // Inactive or stopped animator.
+    #expect(!IdleSyncPropertyAnimator.shouldTrack(duration: 0.3, isActive: false, isRunning: false))
+    #expect(!IdleSyncPropertyAnimator.shouldTrack(duration: 0.3, isActive: false, isRunning: true))
+    // Non-finite, zero, negative, or > 2 s durations and delays.
+    #expect(!IdleSyncPropertyAnimator.shouldTrack(duration: 0, isActive: true, isRunning: true))
+    #expect(!IdleSyncPropertyAnimator.shouldTrack(duration: -0.3, isActive: true, isRunning: true))
+    #expect(!IdleSyncPropertyAnimator.shouldTrack(duration: .nan, isActive: true, isRunning: true))
+    #expect(!IdleSyncPropertyAnimator.shouldTrack(duration: .infinity, isActive: true, isRunning: true))
+    #expect(!IdleSyncPropertyAnimator.shouldTrack(duration: 2.01, isActive: true, isRunning: true))
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, delay: 1.8, isActive: true, isRunning: false))
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, delay: 2.1, isActive: true, isRunning: false))
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, delay: -0.1, isActive: true, isRunning: true))
+  }
+
+  @Test("Remaining fraction and interactive continuation durationFactor honor direction and the 2 s cap")
+  func progressAndContinuation() {
+    // Forward already finished, or reversed already at 0.
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, fractionComplete: 1.0, isReversed: false, isActive: true, isRunning: true))
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, fractionComplete: 0.0, isReversed: true, isActive: true, isRunning: true))
+    // Reversed mid-flight tracks remaining distance back to 0.
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.5, fractionComplete: 0.4, isReversed: true, isActive: true, isRunning: true))
+    // A long duration with only 0.4 s remaining still fits within the 2 s cap.
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 4.0, fractionComplete: 0.9, isReversed: false, isActive: true, isRunning: true))
+    // `continueAnimationWithTimingParameters:durationFactor:` scales `duration` by `durationFactor`, or uses `duration` when 0.
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.5, fractionComplete: 0.5, durationFactor: 0.6, isActive: true, isRunning: true))
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.3, fractionComplete: 0.5, durationFactor: 0, isActive: true, isRunning: true))
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 2.5, fractionComplete: 0.9, durationFactor: 0, isActive: true, isRunning: true))
+    #expect(
+      IdleSyncPropertyAnimator.shouldTrack(
+        duration: 2.5, fractionComplete: 0.1, durationFactor: 0, isReversed: true, isActive: true, isRunning: true))
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.5, fractionComplete: 0.5, durationFactor: 5.0, isActive: true, isRunning: true))
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.5, fractionComplete: 0.5, durationFactor: -1.0, isActive: true, isRunning: true))
+    #expect(
+      !IdleSyncPropertyAnimator.shouldTrack(
+        duration: 0.5, fractionComplete: 0.5, durationFactor: .nan, isActive: true, isRunning: true))
+  }
+}

@@ -76,6 +76,28 @@ func FBIdleSyncEvaluateLayout(
     busy: busy)
 }
 
+/// Called by the transition tracker when a `UIViewPropertyAnimator` starts or continues.
+// patternlint-disable-next-line cdecl-unsupported
+@_cdecl("FBIdleSyncShouldTrackPropertyAnimator")
+func FBIdleSyncShouldTrackPropertyAnimator(
+  _ duration: Double,
+  _ delay: Double,
+  _ fractionComplete: Double,
+  _ durationFactor: Double,
+  _ isReversed: Bool,
+  _ isActive: Bool,
+  _ isRunning: Bool
+) -> Bool {
+  IdleSyncPropertyAnimator.shouldTrack(
+    duration: duration,
+    delay: delay,
+    fractionComplete: fractionComplete,
+    durationFactor: durationFactor >= 0 ? durationFactor : nil,
+    isReversed: isReversed,
+    isActive: isActive,
+    isRunning: isRunning)
+}
+
 /// Called once, at load, by an armed process; the trackers are already running.
 // `@_cdecl`, not `@c @implementation`: the open-source build supports Swift 6.2.
 // patternlint-disable-next-line cdecl-unsupported

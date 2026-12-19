@@ -197,6 +197,52 @@ public enum IdleSyncLayout {
   }
 }
 
+/// Decides whether starting or continuing a `UIViewPropertyAnimator` keeps the process busy as a transition.
+public enum IdleSyncPropertyAnimator {
+  /// Animators running longer than this are ambient loops or long reveals rather than transitions.
+  private static let longestTrackedSeconds: Double = 2.0
+  /// Delayed starts beyond this are scheduled work rather than an in-flight transition.
+  private static let longestTrackedDelaySeconds: Double = 2.0
+
+  public static func shouldTrack(
+    duration: Double,
+    delay: Double = 0,
+    fractionComplete: Double = 0,
+    durationFactor: Double? = nil,
+    isReversed: Bool = false,
+    isActive: Bool,
+    isRunning: Bool
+  ) -> Bool {
+    guard isActive,
+      duration.isFinite, duration > 0,
+      delay.isFinite, delay >= 0, delay <= longestTrackedDelaySeconds,
+      fractionComplete.isFinite
+    else {
+      return false
+    }
+    // Undelayed starts and continuations must be running; paused or scrubbed animators stay untracked.
+    if delay == 0, !isRunning {
+      return false
+    }
+    let clampedFraction = min(max(fractionComplete, 0), 1)
+    let remainingFraction = isReversed ? clampedFraction : (1.0 - clampedFraction)
+    let remaining: Double
+    if let factor = durationFactor {
+      guard factor.isFinite, factor >= 0 else {
+        return false
+      }
+      // When `durationFactor == 0`, UIKit derives the remaining time from the current progress.
+      remaining = factor == 0 ? duration * remainingFraction : duration * factor
+    } else {
+      remaining = duration * remainingFraction
+    }
+    guard remaining.isFinite, remaining > 0 else {
+      return false
+    }
+    return delay + remaining <= longestTrackedSeconds
+  }
+}
+
 /// The trackers the controller reads; the shim's observe the main run loop, Core Animation, scrolling, display links,
 /// transitions, layout changes and whether the app ignores input.
 public protocol IdleSyncProbe {

@@ -72,6 +72,16 @@ extern FBIdleSyncLayoutResult FBIdleSyncEvaluateLayout(
   uint64_t nowMs,
   FBIdleSyncLayoutRun previous
 );
+// Implemented by the Swift bootstrap: whether a running or delayed `UIViewPropertyAnimator` counts as a transition.
+extern bool FBIdleSyncShouldTrackPropertyAnimator(
+  double duration,
+  double delay,
+  double fractionComplete,
+  double durationFactor,
+  bool isReversed,
+  bool isActive,
+  bool isRunning
+);
 
 static uint64_t FBIdleNowMs(void)
 {
@@ -1061,6 +1071,191 @@ static void FBIdleViewWillDisappear(UIViewController *viewController, SEL select
   FBIdleNoteTransitionCoordinator(viewController);
 }
 
+static void (*sOriginalNavPushViewController)(id, SEL, UIViewController *, BOOL);
+static UIViewController *(*sOriginalNavPopViewController)(id, SEL, BOOL);
+static NSArray<UIViewController *> *(*sOriginalNavPopToViewController)(id, SEL, UIViewController *, BOOL);
+static NSArray<UIViewController *> *(*sOriginalNavPopToRootViewController)(id, SEL, BOOL);
+
+static void FBIdleNavPushViewController(UINavigationController *navigationController,
+                                        SEL selector,
+                                        UIViewController *viewController,
+                                        BOOL animated
+)
+{
+  sOriginalNavPushViewController(navigationController, selector, viewController, animated);
+  if (animated) {
+    FBIdleNoteTransitionCoordinator(navigationController);
+  }
+}
+
+static UIViewController *FBIdleNavPopViewController(UINavigationController *navigationController,
+                                                    SEL selector,
+                                                    BOOL animated
+)
+{
+  UIViewController *popped = sOriginalNavPopViewController(navigationController, selector, animated);
+  if (animated && popped != nil) {
+    FBIdleNoteTransitionCoordinator(navigationController);
+  }
+  return popped;
+}
+
+static NSArray<UIViewController *> *FBIdleNavPopToViewController(UINavigationController *navigationController,
+                                                                 SEL selector,
+                                                                 UIViewController *viewController,
+                                                                 BOOL animated
+)
+{
+  NSArray<UIViewController *> *popped =
+  sOriginalNavPopToViewController(navigationController, selector, viewController, animated);
+  if (animated && popped.count > 0) {
+    FBIdleNoteTransitionCoordinator(navigationController);
+  }
+  return popped;
+}
+
+static NSArray<UIViewController *> *FBIdleNavPopToRootViewController(UINavigationController *navigationController,
+                                                                     SEL selector,
+                                                                     BOOL animated
+)
+{
+  NSArray<UIViewController *> *popped = sOriginalNavPopToRootViewController(navigationController, selector, animated);
+  if (animated && popped.count > 0) {
+    FBIdleNoteTransitionCoordinator(navigationController);
+  }
+  return popped;
+}
+
+// Holds an animator's active transition so deallocating an unfinished animator ends it immediately instead of waiting
+// for the 2 s transition deadline.
+@interface FBIdlePropertyAnimatorToken : NSObject
+{
+  @public
+  FBIdleTransition *_transition;
+}
+- (instancetype)initWithTransition:(FBIdleTransition *)transition;
+@end
+
+@implementation FBIdlePropertyAnimatorToken
+
+- (instancetype)initWithTransition:(FBIdleTransition *)transition
+{
+  if (self = [super init]) {
+    _transition = [transition retain];
+  }
+  return self;
+}
+
+- (void)dealloc
+{
+  FBIdleTransition *transition = _transition;
+  _transition = nil;
+  if (transition != nil) {
+    if (pthread_main_np() != 0) {
+      FBIdleEndTransition(transition);
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        FBIdleEndTransition(transition);
+      });
+    }
+    [transition release];
+  }
+  [super dealloc];
+}
+
+@end
+
+static const char FBIdlePropertyAnimatorKey = 0;
+static void (*sOriginalAnimatorStart)(id, SEL);
+static void (*sOriginalAnimatorStartAfterDelay)(id, SEL, NSTimeInterval);
+static void (*sOriginalAnimatorContinue)(id, SEL, id<UITimingCurveProvider>, CGFloat);
+static void (*sOriginalAnimatorPause)(id, SEL);
+static void (*sOriginalAnimatorStop)(id, SEL, BOOL);
+
+static void FBIdleEndPropertyAnimator(UIViewPropertyAnimator *animator)
+{
+  if (pthread_main_np() == 0) {
+    return;
+  }
+  FBIdlePropertyAnimatorToken *token = objc_getAssociatedObject(animator, &FBIdlePropertyAnimatorKey);
+  if (token != nil) {
+    [token retain];
+    objc_setAssociatedObject(animator, &FBIdlePropertyAnimatorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    FBIdleEndTransition(token->_transition);
+    [token release];
+  }
+}
+
+static void FBIdleTrackPropertyAnimator(UIViewPropertyAnimator *animator, double delay, double durationFactor)
+{
+  if (pthread_main_np() == 0) {
+    return;
+  }
+  if (!FBIdleSyncShouldTrackPropertyAnimator(
+    animator.duration,
+    delay,
+    animator.fractionComplete,
+    durationFactor,
+    animator.isReversed,
+    animator.state == UIViewAnimatingStateActive,
+    animator.isRunning
+      )) {
+    FBIdleEndPropertyAnimator(animator);
+    return;
+  }
+  FBIdlePropertyAnimatorToken *existing = objc_getAssociatedObject(animator, &FBIdlePropertyAnimatorKey);
+  if (existing != nil && existing->_transition != nil && !existing->_transition->_ended && [sTransitions containsObject:existing->_transition]) {
+    return;
+  }
+  FBIdleTransition *transition = FBIdleBeginTransition();
+  FBIdlePropertyAnimatorToken *token = [[FBIdlePropertyAnimatorToken alloc] initWithTransition:transition];
+  objc_setAssociatedObject(animator, &FBIdlePropertyAnimatorKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [token release];
+  [animator addCompletion:^(__unused UIViewAnimatingPosition position) {
+    if (pthread_main_np() != 0) {
+      FBIdleEndTransition(transition);
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        FBIdleEndTransition(transition);
+      });
+    }
+  }];
+}
+
+static void FBIdleAnimatorStart(UIViewPropertyAnimator *animator, SEL selector)
+{
+  sOriginalAnimatorStart(animator, selector);
+  FBIdleTrackPropertyAnimator(animator, 0.0, -1.0);
+}
+
+static void FBIdleAnimatorStartAfterDelay(UIViewPropertyAnimator *animator, SEL selector, NSTimeInterval delay)
+{
+  sOriginalAnimatorStartAfterDelay(animator, selector, delay);
+  FBIdleTrackPropertyAnimator(animator, delay, -1.0);
+}
+
+static void FBIdleAnimatorContinue(UIViewPropertyAnimator *animator,
+                                   SEL selector,
+                                   id<UITimingCurveProvider> parameters,
+                                   CGFloat durationFactor
+)
+{
+  sOriginalAnimatorContinue(animator, selector, parameters, durationFactor);
+  FBIdleTrackPropertyAnimator(animator, 0.0, durationFactor);
+}
+
+static void FBIdleAnimatorPause(UIViewPropertyAnimator *animator, SEL selector)
+{
+  sOriginalAnimatorPause(animator, selector);
+  FBIdleEndPropertyAnimator(animator);
+}
+
+static void FBIdleAnimatorStop(UIViewPropertyAnimator *animator, SEL selector, BOOL withoutFinishing)
+{
+  sOriginalAnimatorStop(animator, selector, withoutFinishing);
+  FBIdleEndPropertyAnimator(animator);
+}
+
 static void FBIdleBeginActivation(NSNotification *notification)
 {
   if (notification.object == nil) {
@@ -1123,6 +1318,56 @@ static void FBIdleObserveTransitions(void)
   if (willDisappear != NULL) {
     sOriginalViewWillDisappear = (void *)method_getImplementation(willDisappear);
     method_setImplementation(willDisappear, (IMP)FBIdleViewWillDisappear);
+  }
+  Method navPush = class_getInstanceMethod([UINavigationController class], @selector(pushViewController:animated:));
+  if (navPush != NULL) {
+    sOriginalNavPushViewController = (void *)method_getImplementation(navPush);
+    method_setImplementation(navPush, (IMP)FBIdleNavPushViewController);
+  }
+  Method navPop = class_getInstanceMethod([UINavigationController class], @selector(popViewControllerAnimated:));
+  if (navPop != NULL) {
+    sOriginalNavPopViewController = (void *)method_getImplementation(navPop);
+    method_setImplementation(navPop, (IMP)FBIdleNavPopViewController);
+  }
+  Method navPopTo = class_getInstanceMethod([UINavigationController class], @selector(popToViewController:animated:));
+  if (navPopTo != NULL) {
+    sOriginalNavPopToViewController = (void *)method_getImplementation(navPopTo);
+    method_setImplementation(navPopTo, (IMP)FBIdleNavPopToViewController);
+  }
+  Method navPopRoot =
+  class_getInstanceMethod([UINavigationController class], @selector(popToRootViewControllerAnimated:));
+  if (navPopRoot != NULL) {
+    sOriginalNavPopToRootViewController = (void *)method_getImplementation(navPopRoot);
+    method_setImplementation(navPopRoot, (IMP)FBIdleNavPopToRootViewController);
+  }
+  Method animatorStart = class_getInstanceMethod([UIViewPropertyAnimator class], @selector(startAnimation));
+  if (animatorStart != NULL) {
+    sOriginalAnimatorStart = (void *)method_getImplementation(animatorStart);
+    method_setImplementation(animatorStart, (IMP)FBIdleAnimatorStart);
+  }
+  Method animatorStartDelay =
+  class_getInstanceMethod([UIViewPropertyAnimator class], @selector(startAnimationAfterDelay:));
+  if (animatorStartDelay != NULL) {
+    sOriginalAnimatorStartAfterDelay = (void *)method_getImplementation(animatorStartDelay);
+    method_setImplementation(animatorStartDelay, (IMP)FBIdleAnimatorStartAfterDelay);
+  }
+  Method animatorContinue = class_getInstanceMethod(
+    [UIViewPropertyAnimator class],
+    @selector(continueAnimationWithTimingParameters:durationFactor:)
+  );
+  if (animatorContinue != NULL) {
+    sOriginalAnimatorContinue = (void *)method_getImplementation(animatorContinue);
+    method_setImplementation(animatorContinue, (IMP)FBIdleAnimatorContinue);
+  }
+  Method animatorPause = class_getInstanceMethod([UIViewPropertyAnimator class], @selector(pauseAnimation));
+  if (animatorPause != NULL) {
+    sOriginalAnimatorPause = (void *)method_getImplementation(animatorPause);
+    method_setImplementation(animatorPause, (IMP)FBIdleAnimatorPause);
+  }
+  Method animatorStop = class_getInstanceMethod([UIViewPropertyAnimator class], @selector(stopAnimation:));
+  if (animatorStop != NULL) {
+    sOriginalAnimatorStop = (void *)method_getImplementation(animatorStop);
+    method_setImplementation(animatorStop, (IMP)FBIdleAnimatorStop);
   }
   // A scene comes to the foreground inactive and takes input once it activates; an app without scenes, likewise.
   FBIdleObserveNotifications(
