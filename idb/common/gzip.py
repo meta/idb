@@ -8,9 +8,9 @@
 import asyncio
 import sys
 from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 
 from idb.common.types import IdbException
-from idb.utils.contextlib import asynccontextmanager
 from idb.utils.typing import none_throws
 
 

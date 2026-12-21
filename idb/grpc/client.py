@@ -26,6 +26,7 @@ from collections.abc import (
     Coroutine,
     Iterable,
 )
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
@@ -246,7 +247,6 @@ from idb.grpc.xctest import (
 )
 from idb.grpc.xctest_log_parser import XCTestLogParser
 from idb.grpc.xctrace import xctrace_drain_until_running, xctrace_generate_bytes
-from idb.utils.contextlib import asynccontextmanager
 
 
 APPROVE_MAP: dict[Permission, "ApproveRequest.Permission"] = {

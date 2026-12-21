@@ -12,6 +12,7 @@ import logging
 import os
 import subprocess
 from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from logging import DEBUG as LOG_LEVEL_DEBUG, Logger
@@ -33,7 +34,6 @@ from idb.common.types import (
     TargetDescription,
     TargetType,
 )
-from idb.utils.contextlib import asynccontextmanager
 from idb.utils.typing import none_throws
 
 

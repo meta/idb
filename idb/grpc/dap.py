@@ -9,12 +9,12 @@ import asyncio
 import logging
 from asyncio import StreamReader, StreamWriter
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from idb.common.types import IdbException
 from idb.grpc.idb_grpc import CompanionServiceStub
 from idb.grpc.idb_pb2 import DapRequest, DapResponse
 from idb.grpc.stream import Stream
-from idb.utils.contextlib import asynccontextmanager
 from idb.utils.typing import none_throws
 
 

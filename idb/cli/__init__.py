@@ -12,6 +12,7 @@ import sys
 from abc import ABCMeta, abstractmethod
 from argparse import ArgumentParser, Namespace
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from idb.common import plugin
 from idb.common.command import Command
@@ -31,7 +32,6 @@ from idb.common.types import (
 )
 from idb.grpc.client import Client as GrpcClient
 from idb.grpc.management import ClientManager as GrpcClientManager
-from idb.utils.contextlib import asynccontextmanager
 
 
 def print_upload_progress(line: str) -> None:
