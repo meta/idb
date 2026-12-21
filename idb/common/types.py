@@ -15,6 +15,7 @@ from collections.abc import (
     AsyncIterable,
     AsyncIterator,
     Callable,
+    Collection,
     Mapping,
 )
 from contextlib import asynccontextmanager
@@ -261,7 +262,7 @@ class AppProcessState(Enum):
 class InstalledAppInfo:
     bundle_id: str
     name: str
-    architectures: set[str]
+    architectures: Collection[str]
     install_type: str
     process_state: AppProcessState
     debuggable: bool
@@ -853,7 +854,7 @@ class TestRunInfo:
 class InstalledTestInfo:
     bundle_id: str
     name: str | None
-    architectures: set[str] | None
+    architectures: Collection[str] | None
 
 
 @dataclass(frozen=True)

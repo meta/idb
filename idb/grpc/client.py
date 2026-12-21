@@ -1846,7 +1846,7 @@ class Client(ClientBase):
                 start=DebugServerRequest.Start(bundle_id=bundle_id)
             )
         )
-        return response.status.lldb_bootstrap_commands
+        return list(response.status.lldb_bootstrap_commands)
 
     @log_and_handle_exceptions("debugserver")
     async def debugserver_stop(self) -> None:
@@ -1860,7 +1860,7 @@ class Client(ClientBase):
             request=DebugServerRequest(status=DebugServerRequest.Status())
         )
         commands = response.status.lldb_bootstrap_commands
-        return commands if commands else None
+        return list(commands) if commands else None
 
     @log_and_handle_exceptions("launch")
     async def launch(
