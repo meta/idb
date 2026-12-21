@@ -10,6 +10,7 @@ import logging
 import os
 import signal
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from idb.common.companion import Companion, CompanionServerConfig
 from idb.common.companion_set import CompanionSet
@@ -28,7 +29,6 @@ from idb.common.types import (
 )
 from idb.grpc.client import Client
 from idb.grpc.target import merge_connected_targets
-from idb.utils.contextlib import asynccontextmanager
 
 COMPANION_CONNECT_TIMEOUT: int = 5  # seconds
 
