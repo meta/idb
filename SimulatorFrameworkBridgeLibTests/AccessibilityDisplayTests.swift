@@ -125,6 +125,30 @@ final class AccessibilityDisplayTests: XCTestCase {
     }
   }
 
+  // A web page's content and a widget are served by another process and name no display of their own.
+  func testDescendantWithoutAnIdentityIsOnItsWindowsDisplay() throws {
+    let runtime = FBAXFakeRuntime()
+    let root = FBAXFakeElement.readable("UIApplication")
+    let inner = window("inner", displayID: 71)
+    let remote = window("remote-page", displayID: 0)
+    remote.children = [window("remote-text", displayID: nil)]
+    inner.children = [remote]
+    let cover = window("cover", displayID: 42)
+    cover.children = [window("remote-on-cover", displayID: 0)]
+    root.children = [cover, inner]
+    runtime.applicationElements[123] = root
+    FBAXClientProvider.setRuntimeForTesting(runtime)
+    let response = AccessibilityService.handleRequest(["verb": "describe", "traversal": "view-hierarchy", "clientType": 0, "pid": 123, "displayID": 71])
+    XCTAssertEqual(response["ok"] as? Bool, true, "\(response)")
+    let tree = try XCTUnwrap(response["tree"] as? [String: Any])
+    let windows = try XCTUnwrap(tree["XC_kAXXCAttributeChildren"] as? [[String: Any]])
+    XCTAssertEqual(windows.map { $0["XC_kAXXCAttributeLabel"] as? String }, ["inner"])
+    let page = try XCTUnwrap((windows.first?["XC_kAXXCAttributeChildren"] as? [[String: Any]])?.first)
+    XCTAssertEqual(page["XC_kAXXCAttributeLabel"] as? String, "remote-page")
+    let texts = try XCTUnwrap(page["XC_kAXXCAttributeChildren"] as? [[String: Any]])
+    XCTAssertEqual(texts.map { $0["XC_kAXXCAttributeLabel"] as? String }, ["remote-text"])
+  }
+
   func testExplicitlyDifferentDescendantIsExcluded() throws {
     let runtime = FBAXFakeRuntime()
     let root = FBAXFakeElement.readable("UIApplication")

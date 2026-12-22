@@ -362,18 +362,26 @@ private final class AccessibilityRequest {
     return attributes
   }
 
-  private func treeOnDisplay(_ tree: BridgeAXNode, displayID: UInt32, isRoot: Bool = true) throws -> BridgeAXNode? {
-    let identity = tree.windowDisplayID
-    if let identity, identity > 0 {
+  // An element another process serves into a window (a web page's content, a widget) names no display of its
+  // own: it is on the display of the window that holds it, so it takes the identity of its nearest ancestor that
+  // names one. Only a node with no identity anywhere above it, a window of unknown membership, refuses the read.
+  private func treeOnDisplay(
+    _ tree: BridgeAXNode, displayID: UInt32, isRoot: Bool = true, within enclosing: UInt32? = nil
+  ) throws -> BridgeAXNode? {
+    let own = tree.windowDisplayID.flatMap { $0 > 0 ? $0 : nil }
+    let identity = own ?? enclosing
+    if let identity {
       guard identity == displayID else { return nil }
     } else if !isRoot {
       throw AXDisplayScopeError.missingWindowIdentity
     }
     var scoped = tree
     if let children = tree.children {
-      scoped.children = try children.compactMap { try treeOnDisplay($0, displayID: displayID, isRoot: false) }
+      scoped.children = try children.compactMap {
+        try treeOnDisplay($0, displayID: displayID, isRoot: false, within: identity)
+      }
     }
-    if isRoot, identity == nil || identity == 0, scoped.children?.isEmpty != false { return nil }
+    if isRoot, own == nil, scoped.children?.isEmpty != false { return nil }
     return scoped
   }
 
