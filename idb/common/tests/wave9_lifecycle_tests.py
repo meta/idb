@@ -342,7 +342,10 @@ class Wave9LifecycleTests(TestCase):
                     ],
                     timeout=timeout,
                 ),
-                mock.call(arguments=["--boot", "boot-udid"], timeout=timeout),
+                mock.call(
+                    arguments=["--boot", "boot-udid", "--verify-booted", "0"],
+                    timeout=timeout,
+                ),
                 mock.call(arguments=["--shutdown", "shutdown-udid"], timeout=timeout),
                 mock.call(
                     arguments=["--erase", "erase-udid"],
@@ -351,10 +354,6 @@ class Wave9LifecycleTests(TestCase):
                 mock.call(arguments=["--delete", "delete-udid"], timeout=timeout),
                 mock.call(arguments=["--delete", "all"], timeout=timeout),
             ],
-        )
-        self.assertNotIn(
-            "--verify-booted",
-            run_command.await_args_list[2].kwargs["arguments"],
         )
 
         command_companion = Companion(
