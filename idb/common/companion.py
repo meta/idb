@@ -473,7 +473,7 @@ class Companion(CompanionBase):
 
     @log_call()
     async def erase(
-        self, udid: str, timeout: timedelta = DEFAULT_ERASE_COMMAND_TIMEOUT
+        self, udid: str, timeout: timedelta | None = DEFAULT_ERASE_COMMAND_TIMEOUT
     ) -> None:
         await self._run_udid_command(udid=udid, command="erase", timeout=timeout)
 

@@ -5,7 +5,8 @@
 # LICENSE file in the root directory of this source tree.
 
 import asyncio
-from collections.abc import AsyncIterator
+import unittest
+from collections.abc import AsyncGenerator, AsyncIterator
 from types import ModuleType
 from unittest import mock
 
@@ -53,6 +54,18 @@ class _TelemetryPlugin(ModuleType):
         if self.updates_per_call:
             return self.updates_per_call.pop(0)
         return None
+
+
+class LogCallDecoratorTest(unittest.TestCase):
+    def test_rejects_sync_async_iterator_factory_at_decoration_time(self) -> None:
+        async def stream() -> AsyncIterator[int]:
+            yield 1
+
+        def make_stream() -> AsyncIterator[int]:
+            return stream()
+
+        with self.assertRaisesRegex(TypeError, "log_call requires an async function"):
+            log_call()(make_stream)
 
 
 class LogCallResultMetadataTest(TestCase):
@@ -230,7 +243,7 @@ class LogCallCancellationTest(TestCase):
         waiting = asyncio.Event()
 
         @log_call(name="stream")
-        async def stream() -> AsyncIterator[int]:
+        async def stream() -> AsyncGenerator[int, None]:
             yield 1
             waiting.set()
             await asyncio.Event().wait()
