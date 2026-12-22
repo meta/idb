@@ -10,7 +10,7 @@
   },
   "license": "MIT",
   "engines": {
-    "node": ">=18.0"
+    "node": ">=22.15.0"
   },
   "dependencies": {
     "@docusaurus/core": "^3.10.2",
@@ -26,7 +26,6 @@
   "resolutions": {
     "browserslist": ">4.16.5",
     "css-what": ">5.0.1",
-    "follow-redirects": ">=1.16.2",
     "minimist": ">=1.2.6",
     "got": ">=11.8.5",
     "semver": ">=7.5.2",
@@ -36,8 +35,7 @@
     "@babel/helpers": ">=7.26.10",
     "@babel/runtime": ">=7.26.10",
     "on-headers": ">=1.1.0",
-    "http-proxy-middleware": "^2.0.12",
-    "webpack-dev-server": ">=5.2.1",
+    "webpack-dev-server": "6.4.1",
     "mdast-util-to-hast": ">=13.2.1",
     "qs": ">=6.14.2",
     "webpack": ">=5.104.1",
