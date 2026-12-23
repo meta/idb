@@ -91,10 +91,21 @@ struct RecordMethodHandler {
     if encodeOptions != nil {
       try RecordRequestTranslation.requireHonoredConfiguration(videoRecording, describing: "\(target)")
     }
-    // Started first, so the audio covers the recording's first frame.
-    let capture = start.audio ? try await startAudioCapture(for: videoRecording) : nil
+    let usesEmbeddedAudio = start.audio && videoRecording.capturesEmbeddedAudio
+    let keepingMix = !streamingToClient || streamingUncutAudio
+    // Started first for simulator captures, so the audio covers the recording's first frame.
+    let capture = start.audio && !usesEmbeddedAudio ? try await startAudioCapture(for: videoRecording) : nil
     let recording: any VideoRecording
-    if let encodeOptions {
+    if usesEmbeddedAudio {
+      let candidateMixPath = RecordRequestTranslation.audioPath(besideRecordingAt: filePath)
+      let audioOutputPath =
+        keepingMix && candidateMixPath.caseInsensitiveCompare(filePath) != .orderedSame ? candidateMixPath : nil
+      if streamingUncutAudio, let audioOutputPath {
+        stagedAudioPath = audioOutputPath
+      }
+      recording = try await videoRecording.start(
+        toFile: filePath, recordAudio: true, audioOutputPath: audioOutputPath)
+    } else if let encodeOptions {
       recording = try await videoRecording.start(
         toFile: filePath,
         configuration: RecordRequestTranslation.configuration(for: encodeOptions))
@@ -117,12 +128,25 @@ struct RecordMethodHandler {
       logger: targetLogger)
     var audioError: (any Error)?
     var uncutAudioURL: URL?
-    if let capture, finalizeError == nil {
+    if usesEmbeddedAudio, finalizeError == nil {
+      if let embedded = recording.embeddedAudio {
+        let response = RecordRequestTranslation.audioResponse(
+          embedded, keptAt: keepingMix && !streamingToClient ? embedded.wavPath : nil)
+        try await responseStream.send(response)
+        if streamingUncutAudio, let wavPath = embedded.wavPath {
+          uncutAudioURL = URL(fileURLWithPath: wavPath)
+        }
+      } else {
+        // The video is whole without its audio report, so deliver it and report the error.
+        let error = RPCError(code: .internalError, message: "The recording finished without producing an audio capture report")
+        targetLogger.error().log("Recording is delivered without its audio: \(error)")
+        audioError = error
+      }
+    } else if let capture, finalizeError == nil {
       let mixPath = RecordRequestTranslation.audioPath(besideRecordingAt: outputURL.path)
       if streamingUncutAudio {
         stagedAudioPath = mixPath
       }
-      let keepingMix = !streamingToClient || streamingUncutAudio
       do {
         let (response, mixURL) = try await Self.addAudio(
           from: capture, to: recording,

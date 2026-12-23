@@ -9,6 +9,7 @@ import AVFoundation
 import FBControlCore
 import FBVideoCore
 import Foundation
+import os
 
 private enum DeviceVideoRecordingCommandError: Error {
   case missingDevice
@@ -30,29 +31,41 @@ extension DeviceVideoRecordingCommandError: LocalizedError {
 }
 
 public final class DeviceVideoRecordingCommands: VideoRecordingCommands {
-  private weak var device: Device?
+  private weak let device: Device?
   private var video: DeviceVideo?
 
   public init(device: Device) {
     self.device = device
   }
 
+  public var capturesEmbeddedAudio: Bool { true }
+
   // MARK: - Async
 
   public func start(toFile filePath: String) async throws -> any VideoRecording {
+    try await start(toFile: filePath, recordAudio: false, audioOutputPath: nil)
+  }
+
+  public func start(toFile filePath: String, recordAudio: Bool, audioOutputPath: String?) async throws -> any VideoRecording {
     guard let device else {
       throw DeviceVideoRecordingCommandError.missingDevice
     }
     if video != nil {
       throw DeviceVideoRecordingCommandError.recordingAlreadyActive
     }
-    let video = try await DeviceVideo(device: device, filePath: filePath)
+    let video = try await DeviceVideo(
+      device: device, filePath: filePath, recordAudio: recordAudio, audioOutputPath: audioOutputPath)
     self.video = video
-    try await video.startRecording()
+    do {
+      try await video.startRecording()
+    } catch {
+      self.video = nil
+      throw error
+    }
     return DeviceVideoRecording(commands: self)
   }
 
-  fileprivate func stop() async throws -> URL {
+  fileprivate func stop() async throws -> (url: URL, audio: EmbeddedRecordedAudio?) {
     guard let device else {
       throw DeviceVideoRecordingCommandError.missingDevice
     }
@@ -60,14 +73,26 @@ public final class DeviceVideoRecordingCommands: VideoRecordingCommands {
       throw DeviceVideoRecordingCommandError.missingVideo(deviceDescription: "\(device)")
     }
     self.video = nil
-    return try await video.stop()
+    let url = try await video.stop()
+    return (url, video.embeddedAudio)
   }
 }
 
-private struct DeviceVideoRecording: VideoRecording {
-  let commands: DeviceVideoRecordingCommands
+private final class DeviceVideoRecording: VideoRecording {
+  private let commands: DeviceVideoRecordingCommands
+  private let audio = OSAllocatedUnfairLock<EmbeddedRecordedAudio?>(initialState: nil)
+
+  init(commands: DeviceVideoRecordingCommands) {
+    self.commands = commands
+  }
+
+  var embeddedAudio: EmbeddedRecordedAudio? {
+    audio.withLock { $0 }
+  }
 
   func stop() async throws -> URL {
-    try await commands.stop()
+    let result = try await commands.stop()
+    audio.withLock { $0 = result.audio }
+    return result.url
   }
 }

@@ -12,7 +12,8 @@ import FBVideoCore
 import Foundation
 import IOKit
 
-private enum DeviceVideoError: Error {
+enum DeviceVideoError: Error {
+  case microphoneAuthorizationRequired(status: AVAuthorizationStatus)
   case failedToEnableScreenCaptureDevices(status: OSStatus)
   case timedOutWaitingForCaptureDevice(timeout: TimeInterval, deviceDescription: String, screenDevices: [String], discoveryDetail: String?)
   case cannotAddDeviceInput(captureDeviceDescription: String)
@@ -21,6 +22,17 @@ private enum DeviceVideoError: Error {
 extension DeviceVideoError: LocalizedError {
   var errorDescription: String? {
     switch self {
+    case .microphoneAuthorizationRequired(let status):
+      let name: String
+      switch status {
+      case .notDetermined: name = "notDetermined"
+      case .restricted: name = "restricted"
+      case .denied: name = "denied"
+      case .authorized: name = "authorized"
+      @unknown default: name = "unknown(\(status.rawValue))"
+      }
+      return
+        "Microphone authorization is required to record audio from a physical iOS device (status: \(name)). Grant Microphone access to the app hosting idb_companion in System Settings > Privacy & Security > Microphone."
     case .failedToEnableScreenCaptureDevices(let status):
       return "Failed to enable Screen Capture devices with status \(status)"
     case let .timedOutWaitingForCaptureDevice(timeout, deviceDescription, screenDevices, discoveryDetail):
@@ -201,21 +213,47 @@ public final class DeviceVideo {
     return session
   }
 
+  static func ensureAudioCaptureAuthorization(
+    authorizationStatus: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }
+  ) throws {
+    let status = authorizationStatus()
+    guard status == .authorized else {
+      throw DeviceVideoError.microphoneAuthorizationRequired(status: status)
+    }
+  }
+
   @MainActor
-  private static func createWriter(for target: CaptureTarget, filePath: String) async throws -> sending VideoFileWriter {
+  private static func createWriter(
+    for target: CaptureTarget, filePath: String, recordAudio: Bool, audioOutputPath: String?
+  ) async throws -> sending VideoFileWriter {
     let session = try await captureSession(for: target)
-    return try VideoFileWriter(session: session, filePath: filePath, logger: target.logger)
+    return try VideoFileWriter(
+      session: session,
+      filePath: filePath,
+      recordAudio: recordAudio,
+      audioOutputPath: audioOutputPath,
+      logger: target.logger)
   }
 
   /// Opens a capture session on `device`'s screen that will record to `filePath`.
-  public convenience init(device: Device, filePath: String) async throws {
+  public convenience init(
+    device: Device, filePath: String, recordAudio: Bool = false, audioOutputPath: String? = nil
+  ) async throws {
+    if recordAudio {
+      try DeviceVideo.ensureAudioCaptureAuthorization()
+    }
     let target = CaptureTarget(udid: device.udid, description: "\(device)", logger: device.logger)
-    let encoder = try await DeviceVideo.createWriter(for: target, filePath: filePath)
+    let encoder = try await DeviceVideo.createWriter(
+      for: target, filePath: filePath, recordAudio: recordAudio, audioOutputPath: audioOutputPath)
     self.init(encoder: encoder)
   }
 
   private init(encoder: VideoFileWriter) {
     self.encoder = encoder
+  }
+
+  public var embeddedAudio: EmbeddedRecordedAudio? {
+    encoder.embeddedAudio
   }
 
   public func startRecording() async throws {

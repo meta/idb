@@ -160,6 +160,24 @@ enum RecordRequestTranslation {
     }
   }
 
+  /// Describes audio captured directly alongside a recording (for example, over USB from a physical
+  /// device), where audio is system-wide rather than broken down per process.
+  static func audioResponse(_ embedded: EmbeddedRecordedAudio, keptAt wavPath: String?) -> Idb_RecordResponse {
+    Idb_RecordResponse.with {
+      $0.output = .audio(
+        .with {
+          // An offset that was not measured stays unset; `failures` says why.
+          if let offset = embedded.offset {
+            $0.offset = offset
+          }
+          $0.frames = UInt64(max(0, embedded.frames))
+          $0.sampleRate = embedded.sampleRate
+          $0.wavFilePath = wavPath ?? ""
+          $0.failures = embedded.failures
+        })
+    }
+  }
+
   static func rpcError(for error: AudioCaptureError) -> RPCError {
     let code: RPCError.Code
     switch error {

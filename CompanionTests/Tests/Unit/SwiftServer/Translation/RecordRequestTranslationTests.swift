@@ -301,4 +301,33 @@ final class RecordRequestTranslationTests: XCTestCase {
       RecordRequestTranslation.rpcError(for: .socketUnavailable(path: "/tmp/s", reason: "denied")).code, .internalError)
     XCTAssertEqual(RecordRequestTranslation.rpcError(for: .corruptCapture(path: "/tmp/c")).code, .dataLoss)
   }
+
+  func testTheEmbeddedAudioResponseReportsSystemAudioWithoutProcesses() {
+    let embedded = EmbeddedRecordedAudio(
+      wavPath: "/tmp/run/phone.wav", sampleRate: 48_000, frames: 96_000, offset: 0.085,
+      failures: ["Unsupported audio PCM format"])
+    let local = RecordRequestTranslation.audioResponse(embedded, keptAt: embedded.wavPath)
+    let remote = RecordRequestTranslation.audioResponse(embedded, keptAt: nil)
+
+    guard case let .audio(audio) = local.output else {
+      return XCTFail("the description must be an Audio, not a payload")
+    }
+    XCTAssertEqual(audio.offset, 0.085)
+    XCTAssertEqual(audio.frames, 96_000)
+    XCTAssertEqual(audio.sampleRate, 48_000)
+    XCTAssertEqual(audio.wavFilePath, "/tmp/run/phone.wav")
+    XCTAssertTrue(audio.processes.isEmpty)
+    XCTAssertEqual(audio.failures, ["Unsupported audio PCM format"])
+    XCTAssertEqual(remote.audio.wavFilePath, "")
+    XCTAssertEqual(remote.audio.frames, 96_000)
+  }
+
+  func testAnUnmeasuredOffsetIsLeftUnsetAndExplained() {
+    let embedded = EmbeddedRecordedAudio(
+      wavPath: nil, sampleRate: 48_000, frames: 480, offset: nil, failures: ["Could not measure WAV start offset"])
+    let audio = RecordRequestTranslation.audioResponse(embedded, keptAt: nil).audio
+    XCTAssertEqual(audio.offset, 0)
+    XCTAssertEqual(audio.frames, 480)
+    XCTAssertEqual(audio.failures, ["Could not measure WAV start offset"])
+  }
 }

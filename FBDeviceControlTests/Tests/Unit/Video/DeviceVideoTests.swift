@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import AVFoundation
 import FBControlCore
 @testable import FBDeviceControl
 import Foundation
@@ -93,6 +94,21 @@ struct DeviceVideoTests {
     #expect(select([screen], coreDevices: []) == nil)
     #expect(select([screen], coreDevices: [device(), device(identifier: "duplicate")]) == nil)
     #expect(select([Candidate(uniqueID: "A1", name: "")], coreDevices: [device(name: "")]) == nil)
+  }
+
+  @Test
+  func audioCaptureAuthorizationAcceptsOnlyAuthorizedStatus() throws {
+    try DeviceVideo.ensureAudioCaptureAuthorization(authorizationStatus: { .authorized })
+    for status in [AVAuthorizationStatus.notDetermined, .denied, .restricted] {
+      do {
+        try DeviceVideo.ensureAudioCaptureAuthorization(authorizationStatus: { status })
+        Issue.record("Expected microphone authorization failure for status \(status.rawValue)")
+      } catch let error as DeviceVideoError {
+        let message = error.localizedDescription
+        #expect(message.contains("Microphone authorization is required"))
+        #expect(message.contains("System Settings > Privacy & Security > Microphone"))
+      }
+    }
   }
 }
 
