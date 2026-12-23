@@ -138,7 +138,7 @@ public final class DeviceVideo {
     let logger: any ControlCoreLogger
   }
 
-  private static func findCaptureDevice(for device: CaptureTarget, isolation: isolated (any Actor)? = #isolation) async throws -> AVCaptureDevice {
+  private static func findCaptureDevice(for device: CaptureTarget, isolation: isolated (any Actor)? = #isolation) async throws -> sending AVCaptureDevice {
     let discovery = screenCaptureDiscovery()
     if let captureDevice = AVCaptureDevice(uniqueID: device.udid) {
       return captureDevice
@@ -189,7 +189,7 @@ public final class DeviceVideo {
     return try DeviceVideoStream(session: session, configuration: configuration, logger: target.logger)
   }
 
-  private static func captureSession(for device: CaptureTarget, isolation: isolated (any Actor)? = #isolation) async throws -> AVCaptureSession {
+  private static func captureSession(for device: CaptureTarget, isolation: isolated (any Actor)? = #isolation) async throws -> sending AVCaptureSession {
     try allowAccessToScreenCaptureDevices()
     let captureDevice = try await findCaptureDevice(for: device)
     let deviceInput = try AVCaptureDeviceInput(device: captureDevice)
@@ -201,10 +201,16 @@ public final class DeviceVideo {
     return session
   }
 
+  @MainActor
+  private static func createWriter(for target: CaptureTarget, filePath: String) async throws -> sending VideoFileWriter {
+    let session = try await captureSession(for: target)
+    return try VideoFileWriter(session: session, filePath: filePath, logger: target.logger)
+  }
+
   /// Opens a capture session on `device`'s screen that will record to `filePath`.
   public convenience init(device: Device, filePath: String) async throws {
-    let session = try await DeviceVideo.captureSession(for: device)
-    let encoder = try VideoFileWriter(session: session, filePath: filePath, logger: device.logger)
+    let target = CaptureTarget(udid: device.udid, description: "\(device)", logger: device.logger)
+    let encoder = try await DeviceVideo.createWriter(for: target, filePath: filePath)
     self.init(encoder: encoder)
   }
 

@@ -37,6 +37,7 @@ extension VideoFileWriterError: LocalizedError {
   }
 }
 
+/// Writes an `AVCaptureSession` to a movie file via `AVCaptureMovieFileOutput`.
 public final class VideoFileWriter: NSObject, AVCaptureFileOutputRecordingDelegate {
 
   private let session: AVCaptureSession
