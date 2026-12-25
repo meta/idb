@@ -28,6 +28,7 @@ enum AccessibilityActionRequestTranslation {
       query: AccessibilityElementQuery, backend: UIAutomationBackend, direction: AccessibilityScrollDirection,
       waitForSettle: Bool)
     case setValue(query: AccessibilityElementQuery, backend: UIAutomationBackend, value: String, waitForSettle: Bool)
+    case customAction(query: AccessibilityElementQuery, backend: UIAutomationBackend, name: String)
     case drag(
       source: AccessibilityElementQuery, destination: AccessibilityElementQuery, backend: UIAutomationBackend,
       options: DragOptions)
@@ -75,6 +76,15 @@ enum AccessibilityActionRequestTranslation {
       try validateWaitForSettle(request, query: query)
       return .setValue(
         query: query, backend: backend, value: setValue.value, waitForSettle: request.waitForSettle)
+    case let .customAction(customAction):
+      guard !customAction.name.isEmpty else {
+        throw RPCError(code: .invalidArgument, message: "custom_action requires a nonempty name")
+      }
+      guard !request.waitForSettle else {
+        throw RPCError(code: .invalidArgument, message: "custom_action does not support wait_for_settle")
+      }
+      return .customAction(
+        query: try requiredQuery(from: request, action: "custom_action"), backend: backend, name: customAction.name)
     case let .drag(drag):
       guard !request.waitForSettle else {
         throw RPCError(code: .invalidArgument, message: "drag does not support wait_for_settle")

@@ -12,7 +12,7 @@ import Foundation
 import GRPCCore
 import IDBGRPCSwift
 
-/// Seam over the five `CompanionAccessibility` actions this handler drives, so the request-to-action
+/// Seam over the six `CompanionAccessibility` actions this handler drives, so the request-to-action
 /// wiring can be tested against a double.
 protocol AccessibilityActing {
   func accessibilityWait(
@@ -50,6 +50,12 @@ protocol AccessibilityActing {
     backend: UIAutomationBackend,
     options: DragOptions
   ) async throws
+
+  func accessibilityPerformCustomAction(
+    named name: String,
+    query: AccessibilityElementQuery,
+    backend: UIAutomationBackend
+  ) async throws
 }
 
 struct AccessibilityActionMethodHandler {
@@ -80,6 +86,8 @@ struct AccessibilityActionMethodHandler {
     case let .setValue(query, backend, value, waitForSettle):
       try await commandExecutor.accessibilitySetValue(
         query: query, backend: backend, value: value, waitForSettle: waitForSettle)
+    case let .customAction(query, backend, name):
+      try await commandExecutor.accessibilityPerformCustomAction(named: name, query: query, backend: backend)
     case let .drag(source, destination, backend, options):
       try await commandExecutor.accessibilityDrag(
         from: source, to: destination, backend: backend, options: options)
