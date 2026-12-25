@@ -7,6 +7,9 @@
 
 import asyncio
 import logging
+import os
+import subprocess
+import sys
 from argparse import Namespace
 from types import ModuleType
 from unittest import mock
@@ -93,6 +96,31 @@ class _InstructingPlugin(ModuleType):
 class _FailingInstructionsPlugin(ModuleType):
     def get_agent_instructions(self, names: list[str]) -> str:
         raise RuntimeError("instructions failure")
+
+
+class PackageExistsTest(TestCase):
+    def test_finds_packages_in_a_fresh_interpreter(self) -> None:
+        # `import importlib` alone does not bind `importlib.util`. A fresh
+        # interpreter has not imported it yet, so check there rather than in
+        # this process, where the test runner already has.
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys\n"
+                "assert 'importlib.util' not in sys.modules\n"
+                "from idb.common import plugin\n"
+                "print(plugin.package_exists('json'))",
+            ],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "True")
+
+    def test_missing_package_does_not_exist(self) -> None:
+        self.assertFalse(plugin.package_exists("idb.no_such_plugin_package"))
 
 
 class GetAgentInstructionsTest(TestCase):
