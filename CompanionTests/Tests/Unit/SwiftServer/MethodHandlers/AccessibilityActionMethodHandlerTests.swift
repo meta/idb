@@ -28,6 +28,8 @@ private final class RecordingAccessibilityActor: AccessibilityActing {
   private(set) var valueSet: String?
   private(set) var draggedFrom: AccessibilityElementQuery?
   private(set) var draggedTo: AccessibilityElementQuery?
+  private(set) var customActionOn: AccessibilityElementQuery?
+  private(set) var customActionName: String?
   private(set) var waitForSettle: Bool?
 
   func accessibilityWait(
@@ -83,6 +85,16 @@ private final class RecordingAccessibilityActor: AccessibilityActing {
   ) async throws {
     draggedFrom = source
     draggedTo = destination
+    self.backend = backend
+  }
+
+  func accessibilityPerformCustomAction(
+    named name: String,
+    query: AccessibilityElementQuery,
+    backend: UIAutomationBackend
+  ) async throws {
+    customActionOn = query
+    customActionName = name
     self.backend = backend
   }
 }
@@ -147,6 +159,20 @@ struct AccessibilityActionMethodHandlerTests {
     #expect(executor.valueSetOn == .marker(value: "Search", key: .label, depth: 0))
     #expect(executor.valueSet == "hello")
     #expect(executor.backend == .guest)
+  }
+
+  @Test
+  func customActionReachesTheExecutor() async throws {
+    let executor = try await respond {
+      $0.point = .with {
+        $0.x = 10
+        $0.y = 20
+      }
+      $0.customAction = .with { $0.name = "Increase quantity" }
+    }
+    #expect(executor.customActionOn == .point(CGPoint(x: 10, y: 20)))
+    #expect(executor.customActionName == "Increase quantity")
+    #expect(executor.backend == .accessibility)
   }
 
   @Test

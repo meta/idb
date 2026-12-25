@@ -281,6 +281,27 @@ class AccessibilityActionTests(TestCase):
                 ),
             ),
             (
+                "custom_action",
+                lambda: self.client.accessibility_perform_custom_action(
+                    AccessibilityMarker(
+                        "Bananas",
+                        AccessibilitySearchableKey.VALUE,
+                        4,
+                    ),
+                    "Increase quantity",
+                    ignore_case=True,
+                ),
+                AccessibilityActionRequest(
+                    marker="Bananas",
+                    match_key=AccessibilitySearchableKey.VALUE.value,
+                    depth=4,
+                    ignore_case=True,
+                    custom_action=AccessibilityActionRequest.CustomAction(
+                        name="Increase quantity",
+                    ),
+                ),
+            ),
+            (
                 "drag",
                 lambda: self.client.accessibility_drag(
                     AccessibilityPoint(1, 2),
@@ -544,6 +565,17 @@ class AccessibilityActionBackendTests(TestCase):
             self.sent_request().backend,
             AccessibilityBackend.AXBRIDGE_PERSISTENT.value,
         )
+
+    async def test_custom_action_carries_the_backend_and_point(self) -> None:
+        await self.client.accessibility_perform_custom_action(
+            AccessibilityPoint(x=10, y=20),
+            "Increase quantity",
+            backend=AccessibilityBackend.AX,
+        )
+        request = self.sent_request()
+        self.assertEqual(request.backend, AccessibilityBackend.AX.value)
+        self.assertEqual((request.point.x, request.point.y), (10, 20))
+        self.assertEqual(request.custom_action.name, "Increase quantity")
 
     async def test_drag_carries_the_backend(self) -> None:
         await self.client.accessibility_drag(
