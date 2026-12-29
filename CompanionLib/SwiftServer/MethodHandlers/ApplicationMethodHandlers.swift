@@ -27,16 +27,26 @@ struct ListAppsMethodHandler {
           $0.name = app.bundle.name
           $0.installType = app.installTypeString
           $0.architectures = app.bundle.binary?.architectures.map(\.rawValue) ?? []
-          if let processID = processState as? NSNumber {
-            $0.processState = .running
-            $0.processIdentifier = processID.uint64Value
-          } else {
-            $0.processState = .unknown
+          let (state, processID) = Self.processState(processState, fetched: fetchAppProcessState)
+          $0.processState = state
+          if let processID {
+            $0.processIdentifier = processID
           }
           $0.debuggable = app.installType == .userDevelopment && persistedBundleIDs.contains(app.bundle.identifier)
         }
       }
     }
+  }
+
+  /// A running app's pid comes back as a number. Anything else is an app that is not running when the
+  /// running apps were fetched, and an unknown state when the request suppressed that fetch.
+  static func processState(
+    _ processState: Any, fetched: Bool
+  ) -> (Idb_InstalledAppInfo.AppProcessState, UInt64?) {
+    if let processID = processState as? NSNumber {
+      return (.running, processID.uint64Value)
+    }
+    return (fetched ? .notRunning : .unknown, nil)
   }
 }
 
