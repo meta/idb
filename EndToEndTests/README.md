@@ -45,9 +45,11 @@ From the source directory on macOS, build the distribution and provision a dedic
 
 ```
 ./build.sh build all
-pip install .
-export DEVICE_SET_PATH="$(mktemp -d /tmp/idb-e2e-devices.XXXXXX)"
-export DEVICE_UDID="$(xcrun simctl --set "$DEVICE_SET_PATH" create e2e "iPhone 16")"
+FB_IDB_VERSION=0.0.0 python3 -m pip install .
+DEVICE_SET_PATH="$(mktemp -d /tmp/idb-e2e-devices.XXXXXX)"
+export DEVICE_SET_PATH
+DEVICE_UDID="$(xcrun simctl --set "$DEVICE_SET_PATH" create e2e "iPhone 16")"
+export DEVICE_UDID
 xcrun simctl --set "$DEVICE_SET_PATH" boot "$DEVICE_UDID"
 xcrun simctl --set "$DEVICE_SET_PATH" bootstatus "$DEVICE_UDID"
 IDB_BIN="$(command -v idb)" \
