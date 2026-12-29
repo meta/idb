@@ -32,6 +32,7 @@ Wait for element presence
 Interact by element identity, not coordinates
 - `idb ui tap <marker> --match-key AXUniqueId` resolves the accessibility element and invokes its press action, so it does not drift with layout, scale, or scroll position the way coordinate taps do.
 - `idb ui set-value` and `idb ui scroll` address elements the same way.
+- `idb ui custom-action <marker> --action "<name>"` performs one of the element's `custom_actions` (VoiceOver's Actions rotor), for controls reachable only that way.
 - When an element exposes no AXUniqueId but you can name what is on screen, tap it by its visible label: `idb ui tap "<label>"` - the label is the default match key, and it works on surfaces that never set identifiers.
 - Coordinate taps (`idb ui tap <x> <y>`) are a last resort for targets with neither identifier nor label. When one is genuinely required, record why with `--reason`.
 

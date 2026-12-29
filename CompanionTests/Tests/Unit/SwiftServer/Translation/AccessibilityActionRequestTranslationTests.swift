@@ -226,6 +226,44 @@ final class AccessibilityActionRequestTranslationTests: XCTestCase {
         waitForSettle: false))
   }
 
+  func testCustomActionCarriesItsNameTargetAndBackend() throws {
+    let translated = try action {
+      $0.marker = "Bananas"
+      $0.customAction = .with { $0.name = "Increase quantity" }
+    }
+    XCTAssertEqual(
+      translated,
+      .customAction(
+        query: .marker(value: "Bananas", key: .label, depth: 0), backend: .accessibility,
+        name: "Increase quantity"))
+  }
+
+  func testCustomActionRejectsRequestsItCannotServe() {
+    let cases: [(String, (inout Idb_AccessibilityActionRequest) -> Void)] = [
+      ("name", {
+        $0.marker = "Bananas"
+        $0.customAction = .init()
+      }),
+      ("custom_action", {
+        $0.customAction = .with { $0.name = "Increase quantity" }
+      }),
+      ("wait_for_settle", {
+        $0.marker = "Bananas"
+        $0.waitForSettle = true
+        $0.customAction = .with { $0.name = "Increase quantity" }
+      }),
+    ]
+    for (fragment, mutate) in cases {
+      XCTAssertThrowsError(try action(mutate)) { error in
+        guard let status = error as? RPCError else {
+          return XCTFail("expected a RPCError, got \(error)")
+        }
+        XCTAssertEqual(status.code, .invalidArgument)
+        XCTAssertTrue(status.message.contains(fragment), "\"\(status.message)\" does not mention \(fragment)")
+      }
+    }
+  }
+
   func testDragCarriesTheRequestedBackend() throws {
     guard case let .drag(source, destination, backend, _) = try drag({ $0.backend = .axbridge }) else {
       return XCTFail("expected a drag")

@@ -2179,6 +2179,57 @@ class TestParser(TestCase):
             wait_for_settle=False,
         )
 
+    async def test_custom_action_marker_defaults_to_the_ax_backend(self) -> None:
+        self.client_mock.accessibility_perform_custom_action = AsyncMock()
+        await cli_main(
+            cmd_input=[
+                "ui",
+                "custom-action",
+                "Bananas",
+                "--action",
+                "Increase quantity",
+            ]
+        )
+        self.client_mock.accessibility_perform_custom_action.assert_called_once_with(
+            target=AccessibilityMarker(
+                value="Bananas",
+                match_key=AccessibilitySearchableKey.LABEL,
+                depth=10,
+            ),
+            name="Increase quantity",
+            ignore_case=False,
+            backend=AccessibilityBackend.AX,
+        )
+
+    async def test_custom_action_point_with_a_chosen_backend(self) -> None:
+        self.client_mock.accessibility_perform_custom_action = AsyncMock()
+        await cli_main(
+            cmd_input=[
+                "ui",
+                "custom-action",
+                "10",
+                "20",
+                "--action",
+                "Mark complete",
+                "--api",
+                "axbridge",
+                "--ignore-case",
+            ]
+        )
+        self.client_mock.accessibility_perform_custom_action.assert_called_once_with(
+            target=AccessibilityPoint(x=10, y=20),
+            name="Mark complete",
+            ignore_case=True,
+            backend=AccessibilityBackend.AXBRIDGE_PERSISTENT,
+        )
+
+    async def test_custom_action_requires_an_action_name(self) -> None:
+        self.client_mock.accessibility_perform_custom_action = AsyncMock()
+        self.assertEqual(
+            await cli_main(cmd_input=["ui", "custom-action", "Bananas"]), 2
+        )
+        self.client_mock.accessibility_perform_custom_action.assert_not_called()
+
     async def test_set_value_marker_with_ignore_case(self) -> None:
         self.client_mock.accessibility_set_value = AsyncMock(return_value=[])
         await cli_main(

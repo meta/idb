@@ -1074,6 +1074,61 @@ class AccessibilitySetValueCommand(ClientCommand):
         )
 
 
+class AccessibilityCustomActionCommand(ClientCommand):
+    @property
+    def description(self) -> str:
+        return (
+            "Perform a custom accessibility action that an element advertises "
+            "in custom_actions"
+        )
+
+    @property
+    def name(self) -> str:
+        return "custom-action"
+
+    def add_parser_arguments(self, parser: ArgumentParser) -> None:
+        super().add_parser_arguments(parser)
+        parser.add_argument(
+            "target",
+            nargs="+",
+            help="'x y' coordinates or a single marker string",
+        )
+        parser.add_argument(
+            "--action",
+            dest="action_name",
+            required=True,
+            help="Name of the custom action, as listed in custom_actions",
+        )
+        parser.add_argument(
+            "--match-key",
+            choices=list(ACCESSIBILITY_KEY_BY_NAME),
+            default="AXLabel",
+            help="Accessibility key to match a marker against",
+        )
+        parser.add_argument(
+            "--depth", type=int, default=10, help="Maximum tree depth to search"
+        )
+        _add_ignore_case_arg(parser, subject="the marker")
+        _add_backend_arg(parser)
+
+    async def run_with_client(self, args: Namespace, client: Client) -> None:
+        target = _parse_target(
+            args.target,
+            match_key=ACCESSIBILITY_KEY_BY_NAME[args.match_key],
+            depth=args.depth,
+        )
+        if target is None:
+            raise IdbException("custom-action requires 'x y' coordinates or a marker")
+        # Only the ax backend performs custom actions, so it is the default
+        # here, unlike the other actions, which default to axbridge.
+        await client.accessibility_perform_custom_action(
+            target=target,
+            name=args.action_name,
+            ignore_case=args.ignore_case,
+            backend=_backend(args) or ACCESSIBILITY_BACKEND_BY_NAME["ax"],
+        )
+
+
 class AccessibilityDragAndDropCommand(ClientCommand):
     @property
     def description(self) -> str:

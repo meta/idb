@@ -749,6 +749,14 @@ message AccessibilityActionRequest {
     double delta = 8;
   }
 
+  // Performs the named custom accessibility action (UIAccessibilityCustomAction,
+  // or SwiftUI's accessibilityAction(named:)) that the target element
+  // advertises in custom_actions. Requires a marker or point target. Only the
+  // AX backend implements it; others refuse it as unsupported.
+  message CustomAction {
+    string name = 1;
+  }
+
   message Wait {
     double timeout = 1;
     double poll_interval = 2;
@@ -764,6 +772,7 @@ message AccessibilityActionRequest {
     Scroll scroll = 6;
     SetValue set_value = 7;
     Drag drag = 8;
+    CustomAction custom_action = 13;
   }
 }
 

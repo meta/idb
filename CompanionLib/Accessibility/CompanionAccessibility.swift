@@ -107,6 +107,18 @@ struct CompanionAccessibility: @unchecked Sendable {
     try await simulator.uiAutomation(backend: backend).setValue(value, for: query, waitForSettle: waitForSettle)
   }
 
+  func accessibilityPerformCustomAction(
+    named name: String,
+    query: AccessibilityElementQuery,
+    backend: UIAutomationBackend = .accessibility
+  ) async throws {
+    guard let simulator = target as? Simulator else {
+      throw IDBCommandError.simulatorOnlyOperation(
+        operation: "perform a custom accessibility action", targetDescription: String(describing: target))
+    }
+    try await simulator.uiAutomation(backend: backend).performCustomAction(named: name, on: query)
+  }
+
   func accessibilityDrag(
     from source: AccessibilityElementQuery,
     to destination: AccessibilityElementQuery,
