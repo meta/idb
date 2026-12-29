@@ -12,10 +12,11 @@ title: Development
 
 ## Building & Running the [`idb` cli](architecture#the-idb-cli)
 
-The `idb` cli is python based and can simply be built using `pip` from the root of the repository:
+The `idb` cli is python based (Python 3.10 or newer) and can be built using `pip` from the root of the repository, preferably in a virtual environment. A source checkout has no `PKG-INFO` file to read the version from, so set `FB_IDB_VERSION` for the install, as CI does:
 
 ```
-pip3 install .
+FB_IDB_VERSION=0.0.0 python3 -m pip install .
+idb --help
 ```
 
 ## Building & Running the [`idb_companion`](architecture#the-idb_companion)
