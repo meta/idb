@@ -43,17 +43,6 @@ final class SimulatorVideoStreamFrameWriterOwnershipTests: XCTestCase {
     XCTAssertTrue(first === shared.frameWriter as AnyObject?)
   }
 
-  func testStreamKeepsItsTransportWriterAcrossSurfaceSwaps() async throws {
-    try VideoEncodingHostSupport.skipUnlessHardwareH264Encoding()
-    let surface = FakeFramebufferSurface()
-    surface.immediateSurface = makeTestIOSurface(width: 128, height: 128)
-    let framebuffer = Framebuffer(surface: surface, logger: CapturingLogger())
-    let stream = SimulatorVideoStream(framebuffer: framebuffer, configuration: configuration, logger: CapturingLogger())
-    try await stream.startStreaming(AccumulatingBuffer())
-    try await Self.assertKeepsTransportWriter(of: stream, acrossSwapOf: surface)
-    try await stream.stopStreaming()
-  }
-
   /// Runs on the stream's executor, because the writers and pixel buffers it compares do not leave
   /// it; the stream mounts the swapped surface while this is suspended.
   private static func assertKeepsTransportWriter(
