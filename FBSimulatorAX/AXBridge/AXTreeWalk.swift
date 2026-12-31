@@ -43,6 +43,26 @@ enum AXTreeWalk {
     return AccessibilityScreenInfo(width: Double(frame.width), height: Double(frame.height))
   }
 
+  /// Serializes `tree` flat, keeping each element paired with the wire node it came from.
+  static func describeElementsWithNodes(
+    fromTree tree: BridgeAXNode,
+    keys: Set<AXKeys>,
+    pid: pid_t
+  ) -> [(element: AccessibilityDocumentElement, node: BridgeAXNode)] {
+    var pairs: [(AccessibilityDocumentElement, BridgeAXNode)] = []
+    func visit(_ node: BridgeAXNode) {
+      let snapshot = AXBridgeSnapshotDecoder.snapshot(fromNode: node, pid: pid)
+      let element = AXNodeSerializer.decoratedElement(
+        forSnapshot: snapshot, keys: keys, collector: nil, seenPids: nil, isRemote: false)
+      pairs.append((element, node))
+      for child in node.children ?? [] {
+        visit(child)
+      }
+    }
+    visit(tree)
+    return pairs
+  }
+
   /// The element a marker names: the first whose `key` value equals `markerValue`, otherwise the first
   /// that contains it, via `AccessibilityMatch` so a marker and `--match` agree on what "contains" means.
   static func matchingElement(
@@ -51,42 +71,52 @@ enum AXTreeWalk {
     key: AXSearchableKey,
     ignoresCase: Bool = false
   ) -> AccessibilityDocumentElement? {
-    preferredMatch(inElements: elements, markerValue: markerValue, key: key, ignoresCase: ignoresCase) { $0 }.resolved
+    preferredMatches(
+      in: elements, element: { $0 }, markerValue: markerValue, key: key, ignoresCase: ignoresCase,
+      stopAtFirstExact: true
+    ) { $0 }.matches.first
   }
 
-  /// The first match `resolve` accepts whose `key` value equals `markerValue`, otherwise the first it
-  /// accepts that only contains it. `matched` is whether anything matched, accepted or not.
-  private static func preferredMatch<Resolved>(
-    inElements elements: [AccessibilityDocumentElement],
+  /// The winning tier's matches accepted by `resolve`: every accepted match whose `key` value equals
+  /// `markerValue` when any does, otherwise every accepted match that contains it. `matched` is whether
+  /// anything matched the marker, accepted or not.
+  private static func preferredMatches<Item, Resolved>(
+    in items: [Item],
+    element: (Item) -> AccessibilityDocumentElement,
     markerValue: String,
     key: AXSearchableKey,
     ignoresCase: Bool,
-    resolve: (AccessibilityDocumentElement) -> Resolved?
-  ) -> (resolved: Resolved?, matched: Bool) {
+    stopAtFirstExact: Bool = false,
+    resolve: (Item) -> Resolved?
+  ) -> (matches: [Resolved], matched: Bool) {
     let predicate = AccessibilityMatch(value: markerValue, key: key, ignoresCase: ignoresCase)
     var matched = false
-    var firstContaining: Resolved?
-    for element in elements {
-      guard let value = element.searchableValue(for: key) else {
+    var exact: [Resolved] = []
+    var containing: [Resolved] = []
+    for item in items {
+      guard let value = element(item).searchableValue(for: key) else {
         continue
       }
       if let predicate, !predicate.matches(value) {
         continue
       }
       matched = true
-      guard let resolved = resolve(element) else {
+      guard let resolved = resolve(item) else {
         continue
       }
-      // An empty marker matches every element carrying the key, so the first of them wins.
-      guard let predicate else {
-        return (resolved, true)
+      // An empty marker matches every element carrying the key, so every accepted match shares the top tier.
+      if let predicate, !isEqual(value, to: predicate) {
+        if exact.isEmpty {
+          containing.append(resolved)
+        }
+        continue
       }
-      if isEqual(value, to: predicate) {
-        return (resolved, true)
+      exact.append(resolved)
+      if stopAtFirstExact {
+        return (exact, true)
       }
-      firstContaining = firstContaining ?? resolved
     }
-    return (firstContaining, matched)
+    return (exact.isEmpty ? containing : exact, matched)
   }
 
   private static func isEqual(_ value: String, to predicate: AccessibilityMatch) -> Bool {
@@ -138,6 +168,15 @@ enum AXTreeWalk {
     case resolved(AccessibilityDocumentElement, x: Double, y: Double)
   }
 
+  /// Outcome of resolving an asserted marker write against wire nodes.
+  enum AssertedMarkerTarget {
+    case notFound
+    case offScreen
+    case assertionMismatch(AccessibilityDocumentElement)
+    case ambiguous(count: Int)
+    case resolved(AccessibilityDocumentElement, node: BridgeAXNode, x: Double, y: Double)
+  }
+
   /// Resolves `markerValue` among the matching elements that have a usable frame, preferring one equal
   /// to it as `matchingElement` does, and reports whether a match without a usable frame existed so a
   /// caller can tell an off-screen element apart from an absent one. The point and the element come
@@ -148,10 +187,57 @@ enum AXTreeWalk {
     key: AXSearchableKey,
     ignoresCase: Bool = false
   ) -> MarkerTarget {
-    let (resolved, matched) = preferredMatch(inElements: elements, markerValue: markerValue, key: key, ignoresCase: ignoresCase) { element -> MarkerTarget? in
+    let (matches, matched) = preferredMatches(
+      in: elements, element: { $0 }, markerValue: markerValue, key: key, ignoresCase: ignoresCase,
+      stopAtFirstExact: true
+    ) { element -> MarkerTarget? in
       frameCentre(of: element).map { .resolved(element, x: $0.x, y: $0.y) }
     }
-    return resolved ?? (matched ? .offScreen : .notFound)
+    return matches.first ?? (matched ? .offScreen : .notFound)
+  }
+
+  /// Resolves `markerValue` among framed elements that also satisfy `assertion`, keeping exact-before-
+  /// containing tiers and refusing more than one framed match in the winning tier.
+  static func markerTarget(
+    in items: [(element: AccessibilityDocumentElement, node: BridgeAXNode)],
+    markerValue: String,
+    key: AXSearchableKey,
+    ignoresCase: Bool = false,
+    matching assertion: TapOptions.Assertion
+  ) -> AssertedMarkerTarget {
+    var matchedAssertionOffScreen = false
+    let (matches, matched) = preferredMatches(
+      in: items, element: \.element, markerValue: markerValue, key: key, ignoresCase: ignoresCase
+    ) { item -> AssertedMarkerTarget? in
+      guard (item.element.searchableValue(for: assertion.key) ?? "") == assertion.value else {
+        return nil
+      }
+      guard let centre = frameCentre(of: item.element) else {
+        matchedAssertionOffScreen = true
+        return nil
+      }
+      return .resolved(item.element, node: item.node, x: centre.x, y: centre.y)
+    }
+    if matches.count == 1 {
+      return matches[0]
+    }
+    if matches.count > 1 {
+      return .ambiguous(count: matches.count)
+    }
+    guard matched else {
+      return .notFound
+    }
+    if matchedAssertionOffScreen {
+      return .offScreen
+    }
+    switch markerTarget(inElements: items.map(\.element), markerValue: markerValue, key: key, ignoresCase: ignoresCase) {
+    case let .resolved(match, _, _):
+      return .assertionMismatch(match)
+    case .offScreen:
+      return .offScreen
+    case .notFound:
+      return .notFound
+    }
   }
 
   /// `markerTarget` without the element.

@@ -45,6 +45,13 @@ struct BridgeAXRequestTests {
             attributes: ["XC_kAXXCAttributeVisiblePoint"])),
         #"{"write":{"request":{"assertion":{"key":"XC_kAXXCAttributeVisiblePoint","value":"{1, 2}"},"attributes":["XC_kAXXCAttributeVisiblePoint"],"displayID":5,"kind":{"setValue":{"value":"hello"}},"pid":12,"x":3,"y":4}}}"#
       ),
+      (
+        .write(
+          BridgeAXWriteRequest(
+            kind: .perform(.press), x: 3, y: 4, pid: 12, assertion: BridgeAXWriteAssertion(key: .label, value: "7"),
+            extraAssertion: BridgeAXWriteAssertion(key: .automationType, value: "20"))),
+        #"{"write":{"request":{"assertion":{"key":"XC_kAXXCAttributeLabel","value":"7"},"extraAssertion":{"key":"XC_kAXXCAttributeAutomationType","value":"20"},"kind":{"perform":{"action":"press"}},"pid":12,"x":3,"y":4}}}"#
+      ),
       (.deviceSettingRead("voiceover"), #"{"deviceSettingRead":{"setting":"voiceover"}}"#),
       (.deviceSettingWrite("reduce-motion", enabled: true), #"{"deviceSettingWrite":{"enabled":true,"setting":"reduce-motion"}}"#),
       (.deviceSettingChanges("reduce-motion"), #"{"deviceSettingChanges":{"setting":"reduce-motion"}}"#),
